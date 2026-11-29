@@ -28,6 +28,7 @@ Peças usadas:
 - [Comandos](#comandos)
 - [Health check](#health-check)
 - [Docker](#docker)
+- [Rodar no Windows sem Docker](#rodar-no-windows-sem-docker)
 - [Deploy no Railway](#deploy-no-railway)
 - [Regras do processamento](#regras-do-processamento)
 - [Segurança](#segurança)
@@ -120,9 +121,12 @@ src/
 - Os testes ficam ao lado de cada módulo (`*.test.ts`).
 - Na raiz: `Dockerfile`, `docker-compose.yml`, `.env.example` e a pasta
   `.claude/`, com os agentes do Claude Code usados no projeto.
+- `scripts/windows/`: scripts para rodar o bot no Windows direto no Node, sem
+  Docker (veja [Rodar no Windows sem Docker](#rodar-no-windows-sem-docker)).
 - `.local/` é criada em tempo de execução e não é versionada. Ela guarda:
   - `.local/posted-products.json`: histórico de produtos publicados;
-  - `.local/whatsapp-session/`: sessão do WhatsApp.
+  - `.local/whatsapp-session/`: sessão do WhatsApp;
+  - `.local/logs/`: log do bot quando roda pelos scripts do Windows.
 
 ## Início rápido
 
@@ -244,8 +248,8 @@ você gerar uma sessão nova. Para evitar isso:
 - Rode **uma única instância** com cada sessão.
 - No Railway, use 1 réplica e `RAILWAY_DEPLOYMENT_OVERLAP_SECONDS=0`. Não crie
   ambientes de PR ou staging com a mesma sessão.
-- Não rode `npm run dev` nem o container local (`docker compose`) enquanto a
-  produção estiver no ar. O container local usa `restart: unless-stopped`: ao
+- Não rode `npm run dev`, o container local (`docker compose`) nem a tarefa
+  agendada do Windows enquanto outra instância estiver no ar. O container local usa `restart: unless-stopped`: ao
   abrir o Docker Desktop, ele pode subir sozinho e derrubar a produção.
 - Ao desligar (`SIGTERM`), o bot desconecta do Telegram antes de sair, para o
   próximo deploy não encontrar a conexão antiga aberta.
@@ -378,6 +382,42 @@ docker compose down                   # para (mantém o volume)
 - **Volume:** sem o volume, recriar o container apaga o histórico, o que
   permite republicar ofertas, e pede o QR Code de novo. Para apagar o volume:
   `docker volume rm promoliza_data`.
+
+## Rodar no Windows sem Docker
+
+Alternativa ao Docker e ao Railway para deixar o bot ligado num computador com
+Windows. Roda direto no Node, sem a máquina virtual do Docker Desktop (que
+sozinha ocupa ~750 MB de RAM); o bot usa ~110–150 MB e quase nada de CPU.
+
+```powershell
+npm ci
+npm run build
+powershell -ExecutionPolicy Bypass -File scripts\windows\instalar.ps1 -SemSuspensao
+Start-ScheduledTask Promoliza
+```
+
+- `instalar.ps1` registra a tarefa agendada **Promoliza**, que roda
+  `scripts\windows\iniciar.ps1` 1 minuto após o logon, com a janela escondida.
+  Não precisa de administrador. `-SemSuspensao` é opcional: impede o Windows de
+  suspender ou hibernar **com o carregador ligado**.
+- `iniciar.ps1` reinicia o bot se ele cair: espera 10 s e dobra a espera a cada
+  queda seguida, até 5 min.
+- **Log:** `.local\logs\promoliza.log` (ao passar de 10 MB, o anterior vira
+  `promoliza.old.log`).
+- **Parar:** `powershell -ExecutionPolicy Bypass -File scripts\windows\parar.ps1`.
+- **Ligar de novo:** `Start-ScheduledTask Promoliza`.
+- **Atualizar:** depois de `git pull`, rode `npm run build`, pare e ligue de novo.
+- **Remover:** `Unregister-ScheduledTask Promoliza`.
+
+Cuidados:
+
+- Pare a tarefa antes de usar o Railway, o Docker ou `npm run dev` com a mesma
+  sessão: [uma sessão, uma instância](#uma-sessão-uma-instância).
+- Fechar a tampa do notebook ainda o põe para dormir, e o bot para. Para mudar:
+  Painel de Controle → Opções de Energia → "Escolher a função de fechar a
+  tampa" → "Nada a fazer" com o carregador ligado.
+- O bot só funciona com o computador ligado e com internet. Para ficar no ar
+  24 h sem depender da máquina, use o [Railway](#deploy-no-railway) ou uma VPS.
 
 ## Deploy no Railway
 

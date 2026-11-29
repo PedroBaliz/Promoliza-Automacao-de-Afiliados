@@ -332,6 +332,8 @@ pelo mesmo pipeline do Telegram e são publicadas nos mesmos destinos.
 | `npm run session` | Gera uma nova `TELEGRAM_SOURCE_SESSION` e encerra. |
 | `npm run whatsapp-groups` | Conecta o WhatsApp, lista os grupos da conta com o JID de cada um e encerra (não usa o Telegram). |
 
+O GitHub Actions (`.github/workflows/ci.yml`) roda a checagem de tipos, os testes e o build a cada push na `main` e em pull requests.
+
 ## Health check
 
 `GET /health` responde:

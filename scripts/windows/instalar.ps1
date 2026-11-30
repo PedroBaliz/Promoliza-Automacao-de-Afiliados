@@ -1,17 +1,21 @@
 # Registra a tarefa agendada "Promoliza": roda iniciar.ps1 1 minuto após o logon,
-# com a janela escondida e sem limite de tempo. Não precisa de administrador.
+# sem janela e sem limite de tempo. Não precisa de administrador.
+# O PowerShell roda dentro de "conhost.exe --headless": sem isso, no Windows 11 o
+# console pode ser entregue ao Windows Terminal e fechar uma janela do terminal
+# (ou mandar Ctrl+C nela) derruba o bot junto (código 0xC000013A).
 # Rode de novo para atualizar a tarefa (por exemplo, se mover a pasta do projeto).
 # Opcional: -SemSuspensao impede o Windows de suspender/hibernar com o carregador ligado.
 
 param([switch]$SemSuspensao)
 
 $script = Join-Path $PSScriptRoot 'iniciar.ps1'
-$acao = New-ScheduledTaskAction -Execute 'powershell.exe' `
-    -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`""
+$acao = New-ScheduledTaskAction -Execute 'conhost.exe' `
+    -Argument "--headless powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`""
 $gatilho = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $gatilho.Delay = 'PT1M'
 $config = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable
+    -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable `
+    -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
 
 Register-ScheduledTask -TaskName 'Promoliza' -Force -Action $acao -Trigger $gatilho -Settings $config `
     -Description 'Bot Promoliza (Node, sem Docker). Parar: scripts\windows\parar.ps1' | Out-Null

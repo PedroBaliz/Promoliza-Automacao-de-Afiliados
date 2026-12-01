@@ -39,7 +39,7 @@ export async function publishDeals(candidate: DealCandidate, sink: DealSink): Pr
   let imageLoaded = false;
 
   for (const rawUrl of rawUrls) {
-    const deal = await resolveMercadoLivreLink(rawUrl);
+    const deal = await resolveMercadoLivreLink(rawUrl, renderCaption(rawUrl));
     if (!deal) {
       console.log(`${logTag} URL ignorada: não é um link válido do Mercado Livre: ${rawUrl}`);
       continue;

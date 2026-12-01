@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import axios from 'axios';
 import {
   buildDedupKey,
+  cardMatchesMessage,
   extractSocialProductUrl,
   extractUrls,
   isMercadoLivreHost,
@@ -407,5 +408,55 @@ describe('extractSocialProductUrl', () => {
     const html =
       '"https://www.mercadolivre.com.br/x/p/MLB2405" "trigger":{"trigger_type":"product","item_info":{"id":"MLB240"}}';
     assert.equal(extractSocialProductUrl(html), null);
+  });
+});
+
+describe('extractSocialProductUrl: formato novo (gatilho sem trigger_type)', () => {
+  const card = (href: string) =>
+    `<div class="poly-card__content"><a href="${href}#polycard_client=recommendations_home_affiliate-profile&amp;wid=1">x</a></div>`;
+  const page = (trigger: string, ...cards: string[]) =>
+    `<script>melidata("add","event_data",{"landing":"affiliate-profile","trigger":{${trigger}}});</script>${cards.join('')}`;
+  const PERFUME =
+    'https://www.mercadolivre.com.br/natura-deo-parfum-essencial-oud-vanilla-masculino-100ml/p/MLB49787544?pdp_filters=item_id%3AMLB7903361850&amp;matt_event_ts=1&amp;matt_word=OUTRO';
+  const FONE = 'https://www.mercadolivre.com.br/fone-de-ouvido-aiwa-bivolt/p/MLB47521452?matt_event_ts=2';
+  const EMPTY = '"category_id":"MLB6284","item_id":"","product_id":"","user_product_id":"NOT_APPLY"';
+
+  test('A: com product_id, usa o card desse produto mesmo que não seja o primeiro', () => {
+    const html = page('"category_id":"X","item_id":"","product_id":"MLB47521452","user_product_id":"NOT_APPLY"', card(PERFUME), card(FONE));
+    assert.equal(extractSocialProductUrl(html, ''), 'https://www.mercadolivre.com.br/fone-de-ouvido-aiwa-bivolt/p/MLB47521452');
+  });
+
+  test('B: sem id, usa o primeiro card quando o nome bate com a mensagem, sem rastreio da origem', () => {
+    const html = page(EMPTY, card(PERFUME), card(FONE));
+    assert.equal(
+      extractSocialProductUrl(html, 'Deo Parfum Essencial Oud Vanilla 100ml De R$279 | Por *R$123*'),
+      'https://www.mercadolivre.com.br/natura-deo-parfum-essencial-oud-vanilla-masculino-100ml/p/MLB49787544?pdp_filters=item_id%3AMLB7903361850',
+    );
+  });
+
+  test('B: primeiro card com nome diferente da mensagem é recusado', () => {
+    const html = page(EMPTY, card(PERFUME));
+    assert.equal(extractSocialProductUrl(html, 'Smartwatch com GPS e Alexa De R$599'), null);
+  });
+
+  test('B: sem texto da mensagem não arrisca o primeiro card', () => {
+    assert.equal(extractSocialProductUrl(page(EMPTY, card(PERFUME)), ''), null);
+  });
+
+  test('cards fora do Mercado Livre não são aceitos', () => {
+    const html = page(EMPTY, card('https://www.mercadolivre.com.br.evil.com/deo-parfum-essencial-oud/p/MLB1'));
+    assert.equal(extractSocialProductUrl(html, 'Deo Parfum Essencial Oud'), null);
+  });
+});
+
+describe('cardMatchesMessage', () => {
+  test('aceita nomes com palavras suficientes em comum, ignorando acento e caixa', () => {
+    assert.equal(cardMatchesMessage('tenda gazebo azul polietileno 3x3 metros', 'TENDA Gazebo 3x3 Azul'), true);
+    assert.equal(cardMatchesMessage('relogio poedagar cronografo', 'Relógio Poedagar Cronógrafo de couro'), true);
+  });
+
+  test('recusa uma palavra só ou palavras genéricas em comum', () => {
+    assert.equal(cardMatchesMessage('camiseta masculina preta', 'Calça masculina jeans'), false);
+    assert.equal(cardMatchesMessage('kit com para original', 'Kit com para original'), false);
   });
 });

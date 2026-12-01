@@ -80,7 +80,11 @@ export interface ResolvedDeal {
   dedupKey: string;
 }
 
-export async function resolveMercadoLivreLink(rawUrl: string): Promise<ResolvedDeal | null> {
+/**
+ * @param messageText texto da mensagem de origem; confere o produto quando a página
+ * /social/ não diz qual é (ver extractSocialProductUrl).
+ */
+export async function resolveMercadoLivreLink(rawUrl: string, messageText = ''): Promise<ResolvedDeal | null> {
   let current: URL;
   try {
     current = new URL(rawUrl);
@@ -143,7 +147,7 @@ export async function resolveMercadoLivreLink(rawUrl: string): Promise<ResolvedD
     // vem criptografado no ref. Em vez de republicar esse link, extraímos da página o link do
     // produto e aplicamos a nossa tag nele.
     if (/^\/social\//i.test(current.pathname)) {
-      const productUrl = await fetchSocialProductUrl(current);
+      const productUrl = await fetchSocialProductUrl(current, messageText);
       if (!productUrl) {
         console.log('[Link] URL ignorada: página de afiliado sem produto identificável (/social/).');
         return null;
@@ -166,10 +170,109 @@ const MAX_SOCIAL_PAGE_BYTES = 3 * 1024 * 1024;
  * Extrai o link do produto principal de uma página /social/<afiliado> do ML.
  * A página traz o produto da oferta e vários recomendados; o principal é o "gatilho"
  * das recomendações (trigger_type "product").
+ *
+ * Formato novo (dez/2026): o gatilho vem sem trigger_type, como
+ * {"category_id":…,"item_id":"","product_id":"MLB…"}. Com product_id, o produto é o card
+ * com esse id; sem ele, é o primeiro card da vitrine, aceito só se o nome bater com o
+ * texto da mensagem, para nunca publicar o produto errado.
  */
-export function extractSocialProductUrl(html: string): string | null {
+export function extractSocialProductUrl(html: string, messageText = ''): string | null {
   const text = html.replace(/\\u002F/gi, '/').replace(/\\\//g, '/');
-  return extractCatalogProductUrl(text) ?? extractUserProductUrl(text) ?? extractItemUrl(text);
+  return (
+    extractCatalogProductUrl(text) ??
+    extractUserProductUrl(text) ??
+    extractItemUrl(text) ??
+    extractLandingTriggerUrl(text) ??
+    extractFirstCardUrl(text, messageText)
+  );
+}
+
+// Links dos cards da vitrine (polycard) das páginas /social/.
+const CARD_LINK_PATTERN =
+  /href="(https:\/\/(?:www\.|produto\.)?mercadolivre\.com\.br\/[^"]+?polycard_client=recommendations_home_affiliate-profile[^"]*)"/gi;
+
+function cardLinks(text: string): string[] {
+  return [...text.matchAll(CARD_LINK_PATTERN)].map((match) => match[1].replace(/&amp;/g, '&'));
+}
+
+/**
+ * Limpa o link de um card: tira fragmento e rastreio de quem postou, mantendo só o que
+ * define o anúncio da oferta (pdp_filters=item_id:MLB… e searchVariation).
+ */
+export function cleanCardUrl(href: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return null;
+  }
+  if (!isMercadoLivreHost(url.hostname)) return null;
+  const kept = new URLSearchParams();
+  const pdpFilters = url.searchParams.get('pdp_filters');
+  if (pdpFilters && /^item_id:MLB\d+$/i.test(pdpFilters)) kept.set('pdp_filters', pdpFilters);
+  const variation = url.searchParams.get('searchVariation');
+  if (variation && /^\d+$/.test(variation)) kept.set('searchVariation', variation);
+  const query = kept.toString();
+  return `${url.origin}${url.pathname}${query ? `?${query}` : ''}`;
+}
+
+// A: gatilho no formato novo com product_id (ou item_id) preenchido.
+function extractLandingTriggerUrl(text: string): string | null {
+  const trigger = text.match(/"landing":"affiliate-profile","trigger":\{([^{}]*)\}/)?.[1];
+  if (!trigger) return null;
+  const productId = trigger.match(/"product_id":"MLB(\d+)"/)?.[1];
+  const itemId = trigger.match(/"item_id":"MLB(\d+)"/)?.[1];
+  if (!productId && !itemId) return null;
+
+  const cards = cardLinks(text);
+  const card =
+    (productId && cards.find((href) => new RegExp(`/p/MLB${productId}(?!\\d)`, 'i').test(href))) ||
+    (itemId && cards.find((href) => new RegExp(`MLB-?${itemId}(?!\\d)`, 'i').test(href)));
+  return card ? cleanCardUrl(card) : null;
+}
+
+const STOPWORDS = new Set(
+  'com sem para por pra dos das del uma uns umas que mais muito cor kit unidade unidades original novo nova the and for'.split(' '),
+);
+
+function significantWords(text: string): Set<string> {
+  const normalized = text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  return new Set((normalized.match(/[a-z0-9]+/g) ?? []).filter((word) => word.length >= 3 && !STOPWORDS.has(word)));
+}
+
+/** Nome do produto tirado do caminho do link (slug antes de /p/ ou /up/, ou depois do MLB-…). */
+function cardSlug(href: string): string {
+  const path = new URL(href).pathname;
+  const slug = path.match(/^\/([^/]+)\/(?:p|up)\//)?.[1] ?? path.match(/MLB-?\d+-(.+?)(?:-_JM)?$/i)?.[1] ?? '';
+  return slug.replace(/-/g, ' ');
+}
+
+/**
+ * O nome do card bate com a mensagem quando ao menos 2 palavras significativas coincidem
+ * e, além disso, 3 ou mais coincidem ou metade das palavras do nome aparece na mensagem.
+ */
+export function cardMatchesMessage(cardName: string, messageText: string): boolean {
+  const cardWords = significantWords(cardName);
+  if (cardWords.size === 0) return false;
+  const messageWords = significantWords(messageText);
+  const common = [...cardWords].filter((word) => messageWords.has(word)).length;
+  return common >= 2 && (common >= 3 || common / cardWords.size >= 0.5);
+}
+
+// B: sem id no gatilho, o produto da oferta é o primeiro card da vitrine.
+function extractFirstCardUrl(text: string, messageText: string): string | null {
+  if (!messageText) return null;
+  const first = cardLinks(text)[0];
+  if (!first) return null;
+  const name = cardSlug(first);
+  if (!cardMatchesMessage(name, messageText)) {
+    console.log(
+      `[Link] Primeiro card da página /social/ não bate com a mensagem: card="${name}" ` +
+        `mensagem=${JSON.stringify(messageText.slice(0, 80))}`,
+    );
+    return null;
+  }
+  return cleanCardUrl(first);
 }
 
 /** Tipo do gatilho da página /social/ (para log quando o produto não é identificado). */
@@ -234,7 +337,7 @@ function extractItemUrl(text: string): string | null {
   return variation ? `${path}?searchVariation=${variation}` : path;
 }
 
-async function fetchSocialProductUrl(socialUrl: URL): Promise<string | null> {
+async function fetchSocialProductUrl(socialUrl: URL, messageText: string): Promise<string | null> {
   try {
     const response = await axios.get(socialUrl.toString(), {
       maxRedirects: 0,
@@ -245,7 +348,7 @@ async function fetchSocialProductUrl(socialUrl: URL): Promise<string | null> {
       validateStatus: (status) => status >= 200 && status < 300,
     });
     const html = String(response.data);
-    const productUrl = extractSocialProductUrl(html);
+    const productUrl = extractSocialProductUrl(html, messageText);
     if (!productUrl) {
       const blocked = /suspicious-traffic|account-verification/.test(html);
       console.log(

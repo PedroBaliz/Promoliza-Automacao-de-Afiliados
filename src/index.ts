@@ -100,6 +100,7 @@ async function start(): Promise<void> {
     console.log(`[WhatsAppSource] Monitorando ${config.whatsapp.sourceJids.length} grupo(s) de origem.`);
   }
 
+  whatsappProvider.onStuckConnection(() => void shutdown(1));
   if (whatsappProvider.enabled) {
     // Não espera o WhatsApp: ele conecta em paralelo e uma falha dele não impede o Telegram.
     whatsappProvider.start().catch((error: unknown) => {

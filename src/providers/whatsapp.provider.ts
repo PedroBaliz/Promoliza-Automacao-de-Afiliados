@@ -10,6 +10,7 @@ import qrcode from 'qrcode-terminal';
 import { config } from '../config/env.config';
 import { describeError } from '../utils/errors';
 import { sleep, withTimeout } from '../utils/timeout';
+import { readLastRestart, recordRestart, shouldRestart, STUCK_405_THRESHOLD } from '../utils/restart-guard';
 
 type Baileys = typeof import('@whiskeysockets/baileys');
 
@@ -21,6 +22,8 @@ const VERSION_FETCH_TIMEOUT_MS = 10_000;
 const RECONNECT_BASE_MS = 2_000;
 const RECONNECT_MAX_MS = 5 * 60_000;
 const MEDIA_DOWNLOAD_TIMEOUT_MS = 60_000;
+// Status que o Baileys repete em toda reconexão quando o socket fica "preso" após queda de rede.
+const STUCK_STATUS = 405;
 
 export type SourceMessageHandler = (message: WAMessage) => void;
 
@@ -32,6 +35,9 @@ export class WhatsAppProvider {
   private stopped = false;
   private startedAt = 0;
   private reconnectAttempts = 0;
+  private consecutive405 = 0;
+  private cooldownLogged = false;
+  private stuckHandler: (() => void) | null = null;
   private reconnectTimer: NodeJS.Timeout | undefined;
   private readonly connectionReady: Promise<void>;
   private resolveReady!: () => void;
@@ -55,6 +61,14 @@ export class WhatsAppProvider {
 
   get publishEnabled(): boolean {
     return Boolean(this.groupJid);
+  }
+
+  /**
+   * Chamado quando a reconexão trava em 405 seguidos: quem registra deve encerrar
+   * o processo para o supervisor subir um novo (ver utils/restart-guard).
+   */
+  onStuckConnection(handler: () => void): void {
+    this.stuckHandler = handler;
   }
 
   /** Recebe as mensagens novas dos grupos de WHATSAPP_SOURCE_JIDS (exceto as enviadas por esta conta). */
@@ -151,6 +165,8 @@ export class WhatsAppProvider {
       if (connection === 'open') {
         this.connected = true;
         this.reconnectAttempts = 0;
+        this.consecutive405 = 0;
+        this.cooldownLogged = false;
         this.resolveReady();
         console.log('[WhatsApp] Conectado com sucesso.');
       }
@@ -180,6 +196,27 @@ export class WhatsAppProvider {
       this.disposeSocket();
       console.error(`❌ [WhatsApp] ${fatal[statusCode]} Publicação no WhatsApp desativada; o Telegram continua normalmente.`);
       return;
+    }
+
+    this.consecutive405 = statusCode === STUCK_STATUS ? this.consecutive405 + 1 : 0;
+    if (this.consecutive405 >= STUCK_405_THRESHOLD && this.stuckHandler) {
+      const now = Date.now();
+      if (shouldRestart(this.consecutive405, readLastRestart(), now)) {
+        recordRestart(now);
+        this.stopped = true;
+        this.disposeSocket();
+        console.warn(
+          `[WhatsApp] ${this.consecutive405} falhas ${STUCK_STATUS} seguidas; reiniciando o processo para reconectar do zero.`,
+        );
+        this.stuckHandler();
+        return;
+      }
+      if (!this.cooldownLogged) {
+        this.cooldownLogged = true;
+        console.warn(
+          `[WhatsApp] ${STUCK_STATUS} persistente, mas já houve um reinício há menos de 30 min; seguindo só com novas tentativas.`,
+        );
+      }
     }
 
     // 515 é esperado logo depois de escanear o QR: reconecta na hora.

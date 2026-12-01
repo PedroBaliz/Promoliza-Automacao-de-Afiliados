@@ -397,11 +397,17 @@ Start-ScheduledTask Promoliza
 ```
 
 - `instalar.ps1` registra a tarefa agendada **Promoliza**, que roda
-  `scripts\windows\iniciar.ps1` 1 minuto após o logon, com a janela escondida.
+  `scripts\windows\iniciar.ps1` 1 minuto após o logon, sem janela (dentro de
+  `conhost.exe --headless`, para fechar um terminal não derrubar o bot).
   Não precisa de administrador. `-SemSuspensao` é opcional: impede o Windows de
   suspender ou hibernar **com o carregador ligado**.
 - `iniciar.ps1` reinicia o bot se ele cair: espera 10 s e dobra a espera a cada
   queda seguida, até 5 min.
+- Se o WhatsApp falhar com o código 405 cinco vezes seguidas (reconexão travada
+  depois de uma queda de rede), o bot sai de propósito para subir do zero. No
+  máximo um reinício desses a cada 30 min (hora gravada em
+  `.local\whatsapp-restart.txt`); durante o reinício, uns 20 s de mensagens não
+  são lidos.
 - **Log:** `.local\logs\promoliza.log` (ao passar de 10 MB, o anterior vira
   `promoliza.old.log`).
 - **Parar:** `powershell -ExecutionPolicy Bypass -File scripts\windows\parar.ps1`.

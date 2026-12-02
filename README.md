@@ -51,6 +51,10 @@ Peças usadas:
   app direto no celular; no Telegram ele fica escondido atrás de "Abrir no
   Mercado Livre". `SHORTEN_LINKS=true` volta a encurtar com o is.gd. Os outros links saem, junto com os
   rótulos e emojis que ficariam soltos.
+- Curadoria: das ofertas que chegam numa janela de 18 min, só a de **maior
+  desconto** (calculado pelo "De R$X Por R$Y" do texto) é publicada, com no
+  máximo 50 por dia. Ajuste com `CURATION_WINDOW_MINUTES` e `DAILY_DEAL_LIMIT`.
+  Fica em memória: ao reiniciar, a janela aberta e a contagem do dia recomeçam.
 - Foto da oferta: a foto original da mensagem. Nas mensagens do WhatsApp sem
   foto anexada, é usada a prévia do link (a foto do produto no Mercado Livre).
 - Um mesmo produto não é republicado no mesmo dia (horário de Brasília), venha

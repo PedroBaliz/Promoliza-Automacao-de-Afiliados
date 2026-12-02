@@ -13,6 +13,7 @@ import {
 } from './services/telegram-source.service';
 import { WhatsAppProvider } from './providers/whatsapp.provider';
 import { WhatsAppSourceService } from './services/whatsapp-source.service';
+import { CuratedSink, DEFAULT_DAILY_LIMIT, DEFAULT_WINDOW_MS } from './services/curation.service';
 import { parseAffiliateTag } from './utils/affiliate';
 import { buildCaption, TELEGRAM_TEXT_LIMIT } from './utils/caption';
 import { describeError } from './utils/errors';
@@ -59,6 +60,16 @@ const dealSink: DealSink = {
   },
 };
 
+// Curadoria: no máximo uma oferta (a de maior desconto) a cada janela, com limite diário.
+function positiveNumber(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+const curatedSink = new CuratedSink(dealSink, {
+  windowMs: positiveNumber(process.env.CURATION_WINDOW_MINUTES, DEFAULT_WINDOW_MS / 60_000) * 60_000,
+  dailyLimit: Math.floor(positiveNumber(process.env.DAILY_DEAL_LIMIT, DEFAULT_DAILY_LIMIT)),
+});
+
 const MAX_WHATSAPP_QUEUE = 50;
 let whatsappQueue: Promise<void> = Promise.resolve();
 let whatsappPending = 0;
@@ -96,7 +107,7 @@ async function start(): Promise<void> {
     if (config.whatsapp.sourceJids.includes(config.whatsapp.groupJid)) {
       throw new Error('WHATSAPP_SOURCE_JIDS não pode conter o grupo de destino (WHATSAPP_GROUP_JID).');
     }
-    new WhatsAppSourceService(whatsappProvider, dealSink).start();
+    new WhatsAppSourceService(whatsappProvider, curatedSink).start();
     console.log(`[WhatsAppSource] Monitorando ${config.whatsapp.sourceJids.length} grupo(s) de origem.`);
   }
 
@@ -111,7 +122,7 @@ async function start(): Promise<void> {
     console.log('[WhatsApp] WHATSAPP_GROUP_JID não configurado; publicação no WhatsApp desabilitada.');
   }
 
-  source = new TelegramSourceService(dealSink, (error) => {
+  source = new TelegramSourceService(curatedSink, (error) => {
     console.error(`❌ [Promoliza] ${explainSessionError(error)}`);
     void shutdown(1);
   });

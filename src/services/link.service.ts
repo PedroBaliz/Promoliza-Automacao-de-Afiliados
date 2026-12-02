@@ -157,7 +157,11 @@ export async function resolveMercadoLivreLink(rawUrl: string, messageText = ''):
     }
 
     const finalUrl = current.toString();
-    return { finalUrl, affiliateUrl: buildAffiliateUrl(finalUrl), dedupKey: buildDedupKey(current) };
+    return {
+      finalUrl,
+      affiliateUrl: buildAffiliateUrl(compactProductUrl(finalUrl)),
+      dedupKey: buildDedupKey(current),
+    };
   }
 
   console.log('[Link] URL ignorada: redirecionamentos demais.');
@@ -363,6 +367,45 @@ async function fetchSocialProductUrl(socialUrl: URL, messageText: string): Promi
   }
 }
 
+/**
+ * Versão curta do link do produto, sem o nome no caminho e sem parâmetros de rastreio.
+ * Continua no domínio do ML, então o celular abre o app direto (um encurtador de fora
+ * faz o toque passar pelo navegador antes). Formatos conferidos no site em dez/2026:
+ * - catálogo:  www.mercadolivre.com.br/p/MLB<id>[?pdp_filters=item_id:MLB<id>]
+ * - vendedor:  www.mercadolivre.com.br/up/MLBU<id>[?pdp_filters=item_id:MLB<id>]
+ * - anúncio:   produto.mercadolivre.com.br/MLB-<id>[?searchVariation=<id>] (com www. dá 404)
+ * Qualquer outro link (listas, ofertas, busca) volta sem mudança.
+ */
+export function compactProductUrl(rawUrl: string): string {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return rawUrl;
+  }
+  if (!isMercadoLivreHost(url.hostname)) return rawUrl;
+
+  const pdpFilters = url.searchParams.get('pdp_filters');
+  const pdpQuery =
+    pdpFilters && /^item_id:MLB\d+$/i.test(pdpFilters) ? `?${new URLSearchParams({ pdp_filters: pdpFilters })}` : '';
+
+  const userProduct = url.pathname.match(/\/up\/(MLBU\d+)(?:\/|$)/i);
+  if (userProduct) return `https://www.mercadolivre.com.br/up/${userProduct[1].toUpperCase()}${pdpQuery}`;
+
+  const catalog = url.pathname.match(/\/p\/(MLB\d+)(?:\/|$)/i);
+  if (catalog) return `https://www.mercadolivre.com.br/p/${catalog[1].toUpperCase()}${pdpQuery}`;
+
+  const item = url.pathname.match(/^\/MLB-?(\d+)(?:[-/]|$)/i);
+  if (item) {
+    const variation = url.searchParams.get('searchVariation');
+    const query = variation && /^\d+$/.test(variation) ? `?searchVariation=${variation}` : '';
+    return `https://produto.mercadolivre.com.br/MLB-${item[1]}${query}`;
+  }
+
+  return rawUrl;
+}
+
+/** Encurta com o is.gd. Desligado por padrão: só é usado com SHORTEN_LINKS=true. */
 export async function shortenUrl(url: string): Promise<string> {
   try {
     const response = await axios.get('https://is.gd/create.php', {

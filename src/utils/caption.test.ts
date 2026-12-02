@@ -84,3 +84,19 @@ describe('buildCaption: link no lugar do original (LINK_SLOT)', () => {
     assert.ok(!caption.includes('👉'));
   });
 });
+
+describe('buildTelegramHtml', () => {
+  test('esconde o link atrás do rótulo e escapa o texto da origem', async () => {
+    const { buildTelegramHtml } = await import('./caption');
+    const { html, visibleLength } = buildTelegramHtml(
+      `Kit <2> & mais\n🛒 Compre aqui: ${LINK_SLOT}`,
+      'https://www.mercadolivre.com.br/p/MLB1?a=1&matt_tool=2',
+      TELEGRAM_CAPTION_LIMIT,
+    );
+    assert.equal(
+      html,
+      'Kit &lt;2&gt; &amp; mais\n🛒 Compre aqui: <a href="https://www.mercadolivre.com.br/p/MLB1?a=1&amp;matt_tool=2">Abrir no Mercado Livre</a>',
+    );
+    assert.equal(visibleLength, 'Kit <2> & mais\n🛒 Compre aqui: Abrir no Mercado Livre'.length);
+  });
+});

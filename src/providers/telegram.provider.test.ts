@@ -62,7 +62,8 @@ describe('TelegramProvider', () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0].method, 'sendMessage');
     assert.equal(calls[0].body.chat_id, CHAT_ID);
-    assert.ok(calls[0].body.text.endsWith(LINK));
+    assert.ok(calls[0].body.text.endsWith(`<a href="${LINK}">Abrir no Mercado Livre</a>`));
+    assert.equal(calls[0].body.parse_mode, 'HTML');
   });
 
   test('com imagem envia sendPhoto com legenda ≤ 1024 mesmo com texto longo', async () => {
@@ -72,8 +73,10 @@ describe('TelegramProvider', () => {
     assert.equal(calls[0].method, 'sendPhoto');
     const form = calls[0].body as FormData;
     const caption = String(form.get('caption'));
-    assert.ok(caption.length <= 1024, `legenda com ${caption.length}`);
-    assert.ok(caption.endsWith(LINK));
+    const visible = caption.replace(/<[^>]+>/g, '');
+    assert.ok(visible.length <= 1024, `legenda visível com ${visible.length}`);
+    assert.ok(caption.endsWith(`<a href="${LINK}">Abrir no Mercado Livre</a>`));
+    assert.equal(form.get('parse_mode'), 'HTML');
     assert.equal(form.get('chat_id'), CHAT_ID);
     assert.ok(form.get('photo') instanceof Blob);
   });
@@ -198,11 +201,11 @@ describe('TelegramProvider: classificação de falhas do canal', () => {
     await assert.rejects(new TelegramProvider().sendConvertedMessage('x', LINK), TelegramTransientError);
   });
 
-  test('link longo demais para a legenda da foto é enviado como texto', async () => {
+  test('link longo vai escondido na legenda da foto (a URL não conta no limite)', async () => {
     const calls = mockPost(() => undefined);
     const longUrl = `https://www.mercadolivre.com.br/p/MLB1?${'x'.repeat(1100)}`;
     await new TelegramProvider().sendConvertedMessage('Oferta', longUrl, Buffer.from([0xff, 0xd8, 0xff]));
-    assert.deepEqual(calls.map((call) => call.method), ['sendMessage']);
-    assert.ok(calls[0].body.text.endsWith(longUrl));
+    assert.deepEqual(calls.map((call) => call.method), ['sendPhoto']);
+    assert.ok(String(calls[0].body.get('caption')).includes(`href="${longUrl}"`));
   });
 });

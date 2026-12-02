@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { buildCaption, TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT } from '../utils/caption';
+import { buildTelegramHtml, TELEGRAM_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT } from '../utils/caption';
 import { describeError } from '../utils/errors';
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -62,11 +62,11 @@ export class TelegramProvider {
       throw new TelegramTransientError('Credenciais do Telegram não foram configuradas no .env');
     }
 
-    const photoCaption = buildCaption(sourceCaption, affiliateUrl, TELEGRAM_CAPTION_LIMIT);
-    // Se nem só o link cabe na legenda (URL longa sem encurtar), a oferta vai como texto.
-    if (image && photoCaption.length <= TELEGRAM_CAPTION_LIMIT) {
+    // O link vai escondido atrás de "Abrir no Mercado Livre" (HTML), sem a URL aparecer.
+    const photoCaption = buildTelegramHtml(sourceCaption, affiliateUrl, TELEGRAM_CAPTION_LIMIT);
+    if (image && photoCaption.visibleLength <= TELEGRAM_CAPTION_LIMIT) {
       try {
-        await this.sendPhoto(photoCaption, image);
+        await this.sendPhoto(photoCaption.html, image);
         console.log('[TelegramProvider] Foto enviada com legenda.');
         return;
       } catch (error) {
@@ -76,7 +76,7 @@ export class TelegramProvider {
       }
     }
 
-    await this.sendText(buildCaption(sourceCaption, affiliateUrl, TELEGRAM_TEXT_LIMIT));
+    await this.sendText(buildTelegramHtml(sourceCaption, affiliateUrl, TELEGRAM_TEXT_LIMIT).html);
   }
 
   private async sendPhoto(caption: string, image: Buffer): Promise<void> {
@@ -86,6 +86,7 @@ export class TelegramProvider {
     form.append('chat_id', this.chatId);
     form.append('photo', new Blob([imageData], { type: 'image/jpeg' }), 'promotion.jpg');
     form.append('caption', caption);
+    form.append('parse_mode', 'HTML');
     await this.call('sendPhoto', form);
   }
 
@@ -93,6 +94,7 @@ export class TelegramProvider {
     await this.call('sendMessage', {
       chat_id: this.chatId,
       text,
+      parse_mode: 'HTML',
       disable_web_page_preview: false,
     });
   }

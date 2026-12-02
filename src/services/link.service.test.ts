@@ -4,6 +4,7 @@ import axios from 'axios';
 import {
   buildDedupKey,
   cardMatchesMessage,
+  compactProductUrl,
   extractSocialProductUrl,
   extractUrls,
   isMercadoLivreHost,
@@ -148,7 +149,7 @@ describe('resolveMercadoLivreLink: afiliado da origem', () => {
     const deal = await resolveMercadoLivreLink('https://meli.la/abc');
     assert.ok(deal);
     const affiliate = new URL(deal.affiliateUrl);
-    assert.equal(affiliate.pathname, '/body-spray-212-vip-black-250-ml/p/MLB24059210');
+    assert.equal(affiliate.pathname, '/p/MLB24059210');
     assert.equal(affiliate.searchParams.get('tag'), 'nossatag');
     assert.equal(affiliate.searchParams.get('matt_word'), null);
     assert.equal(deal.dedupKey, 'ml:MLB24059210');
@@ -458,5 +459,36 @@ describe('cardMatchesMessage', () => {
   test('recusa uma palavra só ou palavras genéricas em comum', () => {
     assert.equal(cardMatchesMessage('camiseta masculina preta', 'Calça masculina jeans'), false);
     assert.equal(cardMatchesMessage('kit com para original', 'Kit com para original'), false);
+  });
+});
+
+describe('compactProductUrl', () => {
+  test('catálogo: tira o nome e o rastreio, mantém o anúncio da oferta', () => {
+    assert.equal(
+      compactProductUrl('https://www.mercadolivre.com.br/whey-fort-3w/p/MLB22336595?pdp_filters=item_id%3AMLB99&matt_event_ts=1#x'),
+      'https://www.mercadolivre.com.br/p/MLB22336595?pdp_filters=item_id%3AMLB99',
+    );
+    assert.equal(compactProductUrl('https://www.mercadolivre.com.br/whey/p/MLB22336595'), 'https://www.mercadolivre.com.br/p/MLB22336595');
+  });
+
+  test('vendedor (/up/): mantém pdp_filters', () => {
+    assert.equal(
+      compactProductUrl('https://www.mercadolivre.com.br/kit-4-body-splash/up/MLBU5547760803?pdp_filters=item_id%3AMLB5418680871&reco=1'),
+      'https://www.mercadolivre.com.br/up/MLBU5547760803?pdp_filters=item_id%3AMLB5418680871',
+    );
+  });
+
+  test('anúncio comum: usa produto.mercadolivre.com.br e mantém a variação', () => {
+    assert.equal(
+      compactProductUrl('https://produto.mercadolivre.com.br/MLB-4134976789-sapato-mocassim-_JM?searchVariation=189186050337&x=1'),
+      'https://produto.mercadolivre.com.br/MLB-4134976789?searchVariation=189186050337',
+    );
+    assert.equal(compactProductUrl('https://www.mercadolivre.com.br/MLB-123456-x-_JM'), 'https://produto.mercadolivre.com.br/MLB-123456');
+  });
+
+  test('outros links e hosts ficam como estão', () => {
+    const lista = 'https://www.mercadolivre.com.br/ofertas?promotion_id=1';
+    assert.equal(compactProductUrl(lista), lista);
+    assert.equal(compactProductUrl('https://example.com/p/MLB1'), 'https://example.com/p/MLB1');
   });
 });

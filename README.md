@@ -45,8 +45,11 @@ Peças usadas:
   host revalidado a cada redirecionamento (proteção contra SSRF).
 - Conversão para o seu link de afiliado, sempre removendo a afiliação de quem
   postou. Páginas `/social/<afiliado>` são convertidas no link do produto.
-- Texto original republicado **inteiro**, com o link afiliado encurtado
-  (is.gd) **no lugar do link original**. Os outros links saem, junto com os
+- Texto original republicado **inteiro**, com o link afiliado **no lugar do
+  link original**. O link é a forma curta do próprio Mercado Livre
+  (`mercadolivre.com.br/p/MLB…?matt_word=…`, sem o nome do produto), que abre o
+  app direto no celular; no Telegram ele fica escondido atrás de "Abrir no
+  Mercado Livre". `SHORTEN_LINKS=true` volta a encurtar com o is.gd. Os outros links saem, junto com os
   rótulos e emojis que ficariam soltos.
 - Foto da oferta: a foto original da mensagem. Nas mensagens do WhatsApp sem
   foto anexada, é usada a prévia do link (a foto do produto no Mercado Livre).
@@ -72,7 +75,7 @@ Peças usadas:
              1. resolve o link (só hosts permitidos)
              2. descarta o que não é Mercado Livre
              3. descarta repetidos (mesmo dia)
-             4. aplica a tag de afiliado e encurta (is.gd)
+             4. aplica a tag de afiliado no link curto do ML
              5. pega a foto da mensagem
                                |
                                v
@@ -510,7 +513,8 @@ permanente.
 - **Erro na própria mensagem:** até 10 tentativas, depois ela é descartada.
   Uma mensagem que o Telegram rejeita pelo conteúdo é descartada na hora, com
   registro no log.
-- **Encurtador (is.gd) indisponível:** publica o link afiliado completo.
+- **Encurtador (is.gd, só com `SHORTEN_LINKS=true`) indisponível:** publica o
+  link afiliado completo.
 
 ## Segurança
 

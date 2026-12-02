@@ -52,7 +52,8 @@ export async function publishDeals(candidate: DealCandidate, sink: DealSink): Pr
     }
     seenKeys.add(deal.dedupKey);
 
-    const shortenedUrl = await shortenUrl(deal.affiliateUrl);
+    // Padrão: link curto do próprio ML, que abre o app direto. SHORTEN_LINKS=true volta ao is.gd.
+    const shortenedUrl = process.env.SHORTEN_LINKS === 'true' ? await shortenUrl(deal.affiliateUrl) : deal.affiliateUrl;
     if (!imageLoaded) {
       image = await loadImage();
       imageLoaded = true;

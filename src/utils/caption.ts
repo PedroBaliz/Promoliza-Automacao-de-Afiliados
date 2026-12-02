@@ -40,3 +40,30 @@ export function buildCaption(sourceCaption: string, affiliateUrl: string, limit:
 
   return `${body}${separator}${suffix}`;
 }
+
+/** Texto clicável que substitui a URL nas mensagens do Telegram. */
+export const TELEGRAM_LINK_LABEL = 'Abrir no Mercado Livre';
+// Marcadores de uso privado em volta do rótulo: não aparecem em textos reais nem mudam no escape.
+const LINK_TOKEN = `${TELEGRAM_LINK_LABEL}`;
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * Monta a mensagem do Telegram em HTML com o link escondido atrás de TELEGRAM_LINK_LABEL,
+ * em vez de mostrar a URL. Devolve o HTML (para parse_mode HTML) e o tamanho do texto
+ * visível, que é o que o Telegram compara com o limite.
+ */
+export function buildTelegramHtml(
+  sourceCaption: string,
+  affiliateUrl: string,
+  limit: number,
+): { html: string; visibleLength: number } {
+  const visible = buildCaption(sourceCaption, LINK_TOKEN, limit);
+  const anchor = `<a href="${escapeHtml(affiliateUrl).replace(/"/g, '&quot;')}">${TELEGRAM_LINK_LABEL}</a>`;
+  return {
+    html: escapeHtml(visible).replaceAll(LINK_TOKEN, anchor),
+    visibleLength: visible.replaceAll(LINK_TOKEN, TELEGRAM_LINK_LABEL).length,
+  };
+}

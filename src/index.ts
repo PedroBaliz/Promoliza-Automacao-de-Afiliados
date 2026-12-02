@@ -13,7 +13,13 @@ import {
 } from './services/telegram-source.service';
 import { WhatsAppProvider } from './providers/whatsapp.provider';
 import { WhatsAppSourceService } from './services/whatsapp-source.service';
-import { CuratedSink, DEFAULT_DAILY_LIMIT, DEFAULT_WINDOW_MS } from './services/curation.service';
+import {
+  CuratedSink,
+  DEFAULT_DAILY_LIMIT,
+  DEFAULT_EXTRA_MIN_DISCOUNT,
+  DEFAULT_MAX_PER_WINDOW,
+  DEFAULT_WINDOW_MS,
+} from './services/curation.service';
 import { parseAffiliateTag } from './utils/affiliate';
 import { buildCaption, TELEGRAM_TEXT_LIMIT } from './utils/caption';
 import { describeError } from './utils/errors';
@@ -68,6 +74,9 @@ function positiveNumber(value: string | undefined, fallback: number): number {
 const curatedSink = new CuratedSink(dealSink, {
   windowMs: positiveNumber(process.env.CURATION_WINDOW_MINUTES, DEFAULT_WINDOW_MS / 60_000) * 60_000,
   dailyLimit: Math.floor(positiveNumber(process.env.DAILY_DEAL_LIMIT, DEFAULT_DAILY_LIMIT)),
+  maxPerWindow: Math.floor(positiveNumber(process.env.CURATION_MAX_PER_WINDOW, DEFAULT_MAX_PER_WINDOW)),
+  extraMinDiscount:
+    positiveNumber(process.env.CURATION_EXTRA_MIN_DISCOUNT, DEFAULT_EXTRA_MIN_DISCOUNT * 100) / 100,
 });
 
 const MAX_WHATSAPP_QUEUE = 50;

@@ -105,4 +105,59 @@ describe('CuratedSink', () => {
     await sink.flush();
     assert.deepEqual(inner.published, ['ok']);
   });
+
+  test('janela cheia: a melhor na hora e até 2 extras boas, espaçadas', async () => {
+    const inner = fakeSink();
+    const now = new Date('2026-12-02T20:00:00');
+    const sink = new CuratedSink(inner, { windowMs: 3000, now: () => now });
+    await sink.publish(deal('d40', 'De R$100 Por R$60'));
+    await sink.publish(deal('d80', 'De R$100 Por R$20'));
+    await sink.publish(deal('d50', 'De R$100 Por R$50'));
+    await sink.publish(deal('d60', 'De R$100 Por R$40'));
+    await sink.publish(deal('sem', 'sem preço'));
+    mock.timers.tick(3000);
+    await settle();
+    assert.deepEqual(inner.published, ['d80']);
+    assert.equal(sink.isAlreadyPosted('d60'), true, 'extra na fila conta como já vista');
+
+    mock.timers.tick(1000);
+    await settle();
+    assert.deepEqual(inner.published, ['d80', 'd60']);
+    mock.timers.tick(1000);
+    await settle();
+    assert.deepEqual(inner.published, ['d80', 'd60', 'd50'], 'abaixo de 45% não sai como extra');
+    mock.timers.tick(5000);
+    await settle();
+    assert.equal(sink.publishedToday, 3);
+  });
+
+  test('sem extras quando o limite do dia está sendo gasto rápido demais', async () => {
+    const inner = fakeSink();
+    const now = new Date('2026-12-02T00:00:00');
+    const sink = new CuratedSink(inner, { windowMs: 3000, dailyLimit: 48, now: () => now });
+    for (const key of ['a1', 'a2', 'a3']) await sink.publish(deal(key, 'De R$100 Por R$30'));
+    await sink.flush();
+    for (let i = 0; i < 2; i++) {
+      mock.timers.tick(1000);
+      await settle();
+    }
+    assert.equal(sink.publishedToday, 3);
+
+    for (const key of ['b1', 'b2', 'b3']) await sink.publish(deal(key, 'De R$100 Por R$30'));
+    await sink.flush();
+    mock.timers.tick(5000);
+    await settle();
+    assert.equal(sink.publishedToday, 4, 'só a melhor: o ritmo do dia não comporta extras');
+  });
+
+  test('com maxPerWindow 1 publica só a melhor', async () => {
+    const inner = fakeSink();
+    const sink = new CuratedSink(inner, { windowMs: 1000, maxPerWindow: 1 });
+    await sink.publish(deal('a', 'De R$100 Por R$10'));
+    await sink.publish(deal('b', 'De R$100 Por R$20'));
+    await sink.flush();
+    mock.timers.tick(5000);
+    await settle();
+    assert.deepEqual(inner.published, ['a']);
+  });
 });

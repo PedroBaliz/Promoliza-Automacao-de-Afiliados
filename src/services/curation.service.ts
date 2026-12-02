@@ -10,13 +10,20 @@ import type { Deal, DealSink } from './deal-pipeline';
  * A janela abre com a primeira oferta e fecha WINDOW depois; a próxima só abre quando
  * chegar outra oferta. Quando fecha, a melhor sai na hora e até MAX_PER_WINDOW-1 extras
  * (só as com desconto >= EXTRA_MIN_DISCOUNT) saem espaçadas (WINDOW / MAX_PER_WINDOW).
- * As extras respeitam o ritmo do dia: se o limite diário estiver sendo gasto rápido
- * demais para o horário, sai só a melhor. O limite diário é uma trava final.
+ * As extras respeitam o ritmo do dia: se a meta diária estiver sendo gasta rápido
+ * demais para o horário, sai só a melhor (exceto as fortes, >= STRONG_DISCOUNT).
+ *
+ * A meta diária (DAILY_LIMIT) não é um teto: depois dela o bot fica exigente — a melhor
+ * da janela só sai com desconto >= AFTER_LIMIT_MIN_DISCOUNT e as extras só se forem
+ * fortes. O teto de verdade (MAX_PER_DAY) é só um freio de emergência.
  */
 export const DEFAULT_WINDOW_MS = 18 * 60_000;
 export const DEFAULT_DAILY_LIMIT = 50;
+export const DEFAULT_MAX_PER_DAY = 80;
 export const DEFAULT_MAX_PER_WINDOW = 3;
 export const DEFAULT_EXTRA_MIN_DISCOUNT = 0.45;
+export const DEFAULT_AFTER_LIMIT_MIN_DISCOUNT = 0.5;
+export const DEFAULT_STRONG_DISCOUNT = 0.6;
 const RETRY_DELAY_MS = 30_000;
 const MAX_TRANSIENT_RETRIES = 10;
 const DAY_MS = 24 * 60 * 60_000;
@@ -44,6 +51,10 @@ function formatDiscount(discount: number | null): string {
   return discount === null ? 'sem De/Por' : `${Math.round(discount * 100)}%`;
 }
 
+function percent(value: number): string {
+  return `${Math.round(value * 100)}%`;
+}
+
 interface Candidate {
   deal: Deal;
   discount: number | null;
@@ -51,19 +62,29 @@ interface Candidate {
 
 export interface CurationOptions {
   windowMs?: number;
+  /** Meta do dia: depois dela só saem ofertas com desconto alto. */
   dailyLimit?: number;
+  /** Teto de emergência do dia. */
+  maxPerDay?: number;
   /** Quantas podem sair de uma mesma janela (a melhor + extras). */
   maxPerWindow?: number;
-  /** Desconto mínimo (0–1) para uma extra sair; a melhor sai sempre. */
+  /** Desconto mínimo (0–1) para uma extra sair antes da meta; a melhor sai sempre. */
   extraMinDiscount?: number;
+  /** Desconto mínimo (0–1) da melhor da janela depois da meta. */
+  afterLimitMinDiscount?: number;
+  /** Desconto (0–1) que fura o ritmo do dia e sai como extra mesmo depois da meta. */
+  strongDiscount?: number;
   now?: () => Date;
 }
 
 export class CuratedSink implements DealSink {
   private readonly windowMs: number;
   private readonly dailyLimit: number;
+  private readonly maxPerDay: number;
   private readonly maxPerWindow: number;
   private readonly extraMinDiscount: number;
+  private readonly afterLimitMinDiscount: number;
+  private readonly strongDiscount: number;
   private readonly now: () => Date;
   private candidates: Candidate[] = [];
   /** Extras já escolhidas, esperando a vez de sair. */
@@ -73,6 +94,7 @@ export class CuratedSink implements DealSink {
   private day = '';
   private sentToday = 0;
   private limitLogged = false;
+  private targetLogged = false;
   private busy = false;
 
   constructor(
@@ -81,8 +103,11 @@ export class CuratedSink implements DealSink {
   ) {
     this.windowMs = options.windowMs ?? DEFAULT_WINDOW_MS;
     this.dailyLimit = options.dailyLimit ?? DEFAULT_DAILY_LIMIT;
+    this.maxPerDay = Math.max(this.dailyLimit, options.maxPerDay ?? DEFAULT_MAX_PER_DAY);
     this.maxPerWindow = Math.max(1, Math.floor(options.maxPerWindow ?? DEFAULT_MAX_PER_WINDOW));
     this.extraMinDiscount = options.extraMinDiscount ?? DEFAULT_EXTRA_MIN_DISCOUNT;
+    this.afterLimitMinDiscount = options.afterLimitMinDiscount ?? DEFAULT_AFTER_LIMIT_MIN_DISCOUNT;
+    this.strongDiscount = options.strongDiscount ?? DEFAULT_STRONG_DISCOUNT;
     this.now = options.now ?? (() => new Date());
   }
 
@@ -96,7 +121,7 @@ export class CuratedSink implements DealSink {
 
   /** Só entra na janela: a publicação de verdade acontece quando ela fecha. */
   async publish(deal: Deal): Promise<void> {
-    if (this.limitReached()) return;
+    if (this.ceilingReached()) return;
     const discount = parseDiscount(deal.sourceCaption);
     this.candidates.push({ deal, discount });
     console.log(
@@ -139,15 +164,36 @@ export class CuratedSink implements DealSink {
       this.day = today;
       this.sentToday = 0;
       this.limitLogged = false;
+      this.targetLogged = false;
     }
   }
 
-  private limitReached(): boolean {
+  private get pastTarget(): boolean {
+    return this.sentToday >= this.dailyLimit;
+  }
+
+  private get counter(): string {
+    return `Hoje: ${this.sentToday} (meta ${this.dailyLimit}, teto ${this.maxPerDay}).`;
+  }
+
+  private countPublished(): void {
     this.rollDay();
-    if (this.sentToday < this.dailyLimit) return false;
+    this.sentToday++;
+    if (this.pastTarget && !this.targetLogged) {
+      this.targetLogged = true;
+      console.log(
+        `[Curadoria] Meta de ${this.dailyLimit} do dia atingida; agora só a melhor com desconto >= ` +
+          `${percent(this.afterLimitMinDiscount)} e extras >= ${percent(this.strongDiscount)}.`,
+      );
+    }
+  }
+
+  private ceilingReached(): boolean {
+    this.rollDay();
+    if (this.sentToday < this.maxPerDay) return false;
     if (!this.limitLogged) {
       this.limitLogged = true;
-      console.log(`[Curadoria] Limite de ${this.dailyLimit} ofertas do dia atingido; descartando até a meia-noite.`);
+      console.log(`[Curadoria] Teto de ${this.maxPerDay} ofertas do dia atingido; descartando até a meia-noite.`);
     }
     this.candidates = [];
     this.extras = [];
@@ -155,7 +201,7 @@ export class CuratedSink implements DealSink {
   }
 
   /**
-   * Quantas extras cabem agora sem gastar o limite antes da hora: o limite é repartido
+   * Quantas extras comuns cabem agora sem gastar a meta antes da hora: a meta é repartida
    * pelo dia (às 12h, até metade), com folga de uma janela cheia.
    */
   private extraAllowance(): number {
@@ -165,6 +211,26 @@ export class CuratedSink implements DealSink {
     const elapsed = now.getTime() - midnight.getTime();
     const budget = Math.ceil((this.dailyLimit * elapsed) / DAY_MS) + this.maxPerWindow;
     return Math.max(0, Math.min(budget, this.dailyLimit) - this.sentToday);
+  }
+
+  /**
+   * Extras da janela, em ordem de desconto. Antes da meta: >= EXTRA_MIN_DISCOUNT, limitadas
+   * pelo ritmo do dia (as fortes furam o ritmo). Depois da meta: só as fortes.
+   */
+  private chooseExtras(rest: Candidate[]): Candidate[] {
+    let paced = this.extraAllowance();
+    const chosen: Candidate[] = [];
+    for (const candidate of rest) {
+      if (chosen.length >= this.maxPerWindow - 1 || this.sentToday + chosen.length >= this.maxPerDay) break;
+      const discount = candidate.discount ?? -1;
+      if (discount >= this.strongDiscount) {
+        chosen.push(candidate);
+      } else if (!this.pastTarget && discount >= this.extraMinDiscount && paced > 0) {
+        chosen.push(candidate);
+        paced--;
+      }
+    }
+    return chosen;
   }
 
   /** Fecha a janela: publica a melhor e enfileira as extras. */
@@ -183,15 +249,25 @@ export class CuratedSink implements DealSink {
   }
 
   private async flushOnce(retries: number): Promise<void> {
-    if (this.limitReached()) return;
+    if (this.ceilingReached()) return;
     // Extras que ainda não saíram voltam a concorrer com a janela nova.
     clearTimeout(this.extraTimer);
     this.extraTimer = undefined;
     const ranked = [...this.extras, ...this.candidates].sort((a, b) => (b.discount ?? -1) - (a.discount ?? -1));
     if (ranked.length === 0) return;
 
+    // Depois da meta, a melhor só sai se o desconto for alto.
+    const minBest = this.pastTarget ? this.afterLimitMinDiscount : -Infinity;
+    const eligible = ranked.filter((c) => (c.discount ?? -1) >= minBest);
+    if (eligible.length === 0) {
+      console.log(
+        `[Curadoria] Meta do dia atingida e nenhuma das ${ranked.length} oferta(s) tem desconto >= ` +
+          `${percent(this.afterLimitMinDiscount)}; descartada(s). ${this.counter}`,
+      );
+    }
+
     let chosenExtras: Candidate[] = [];
-    for (const [index, candidate] of ranked.entries()) {
+    for (const [index, candidate] of eligible.entries()) {
       try {
         await this.inner.publish(candidate.deal);
       } catch (error) {
@@ -207,17 +283,12 @@ export class CuratedSink implements DealSink {
         continue;
       }
 
-      this.rollDay();
-      this.sentToday++;
-      chosenExtras = ranked
-        .slice(index + 1)
-        .filter((c) => c.discount !== null && c.discount >= this.extraMinDiscount)
-        .slice(0, Math.min(this.maxPerWindow - 1, this.extraAllowance()));
-      const discarded = ranked.length - index - 1 - chosenExtras.length;
+      this.countPublished();
+      chosenExtras = this.chooseExtras(eligible.slice(index + 1));
+      const discarded = ranked.length - 1 - chosenExtras.length;
       console.log(
         `[Curadoria] Publicada a melhor de ${ranked.length} (desconto ${formatDiscount(candidate.discount)}); ` +
-          `${chosenExtras.length} extra(s) na fila, ${discarded} descartada(s). ` +
-          `Hoje: ${this.sentToday}/${this.dailyLimit}.`,
+          `${chosenExtras.length} extra(s) na fila, ${discarded} descartada(s). ${this.counter}`,
       );
       break;
     }
@@ -234,17 +305,22 @@ export class CuratedSink implements DealSink {
       this.scheduleExtra();
       return;
     }
-    if (this.limitReached()) return;
+    if (this.ceilingReached()) return;
     const extra = this.extras.shift();
     if (!extra) return;
+    if (this.pastTarget && (extra.discount ?? -1) < this.strongDiscount) {
+      // A meta foi atingida depois que ela entrou na fila: só as fortes continuam.
+      console.log(`[Curadoria] Extra descartada (desconto ${formatDiscount(extra.discount)}): meta do dia atingida.`);
+      this.scheduleExtra();
+      return;
+    }
     this.busy = true;
     try {
       await this.inner.publish(extra.deal);
-      this.rollDay();
-      this.sentToday++;
+      this.countPublished();
       console.log(
         `[Curadoria] Publicada extra (desconto ${formatDiscount(extra.discount)}); ` +
-          `${this.extras.length} na fila. Hoje: ${this.sentToday}/${this.dailyLimit}.`,
+          `${this.extras.length} na fila. ${this.counter}`,
       );
     } catch (error) {
       if (error instanceof TelegramTransientError) {

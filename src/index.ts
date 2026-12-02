@@ -15,9 +15,12 @@ import { WhatsAppProvider } from './providers/whatsapp.provider';
 import { WhatsAppSourceService } from './services/whatsapp-source.service';
 import {
   CuratedSink,
+  DEFAULT_AFTER_LIMIT_MIN_DISCOUNT,
   DEFAULT_DAILY_LIMIT,
   DEFAULT_EXTRA_MIN_DISCOUNT,
+  DEFAULT_MAX_PER_DAY,
   DEFAULT_MAX_PER_WINDOW,
+  DEFAULT_STRONG_DISCOUNT,
   DEFAULT_WINDOW_MS,
 } from './services/curation.service';
 import { parseAffiliateTag } from './utils/affiliate';
@@ -66,17 +69,22 @@ const dealSink: DealSink = {
   },
 };
 
-// Curadoria: no máximo uma oferta (a de maior desconto) a cada janela, com limite diário.
+// Curadoria: as de maior desconto de cada janela, com meta diária flexível e teto.
 function positiveNumber(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
+function percentEnv(value: string | undefined, fallback: number): number {
+  return positiveNumber(value, fallback * 100) / 100;
+}
 const curatedSink = new CuratedSink(dealSink, {
   windowMs: positiveNumber(process.env.CURATION_WINDOW_MINUTES, DEFAULT_WINDOW_MS / 60_000) * 60_000,
   dailyLimit: Math.floor(positiveNumber(process.env.DAILY_DEAL_LIMIT, DEFAULT_DAILY_LIMIT)),
+  maxPerDay: Math.floor(positiveNumber(process.env.DAILY_DEAL_MAX, DEFAULT_MAX_PER_DAY)),
   maxPerWindow: Math.floor(positiveNumber(process.env.CURATION_MAX_PER_WINDOW, DEFAULT_MAX_PER_WINDOW)),
-  extraMinDiscount:
-    positiveNumber(process.env.CURATION_EXTRA_MIN_DISCOUNT, DEFAULT_EXTRA_MIN_DISCOUNT * 100) / 100,
+  extraMinDiscount: percentEnv(process.env.CURATION_EXTRA_MIN_DISCOUNT, DEFAULT_EXTRA_MIN_DISCOUNT),
+  afterLimitMinDiscount: percentEnv(process.env.CURATION_AFTER_LIMIT_MIN_DISCOUNT, DEFAULT_AFTER_LIMIT_MIN_DISCOUNT),
+  strongDiscount: percentEnv(process.env.CURATION_STRONG_DISCOUNT, DEFAULT_STRONG_DISCOUNT),
 });
 
 const MAX_WHATSAPP_QUEUE = 50;

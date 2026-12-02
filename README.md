@@ -54,11 +54,15 @@ Peças usadas:
 - Curadoria: as ofertas que chegam numa janela de 18 min são ordenadas pelo
   desconto (calculado pelo "De R$X Por R$Y" do texto). A de **maior desconto**
   sai na hora e até 2 extras, só com desconto de 45% ou mais, saem espaçadas
-  (6 em 6 min). As extras seguem o ritmo do dia: se o limite de 50 estiver sendo
-  gasto rápido demais para o horário, sai só a melhor. Ajuste com
-  `CURATION_WINDOW_MINUTES`, `DAILY_DEAL_LIMIT`, `CURATION_MAX_PER_WINDOW` e
-  `CURATION_EXTRA_MIN_DISCOUNT` (em %). Fica em memória: ao reiniciar, a janela
-  aberta e a contagem do dia recomeçam.
+  (6 em 6 min). As extras seguem o ritmo do dia: se a meta de 50 estiver sendo
+  gasta rápido demais para o horário, sai só a melhor, exceto ofertas fortes
+  (60% ou mais), que saem sempre. A meta não é um teto: depois dela, a melhor
+  da janela só sai com 50% ou mais e as extras só se forem fortes. O teto de
+  80 por dia é só um freio de emergência. Ajuste com `CURATION_WINDOW_MINUTES`,
+  `DAILY_DEAL_LIMIT`, `DAILY_DEAL_MAX`, `CURATION_MAX_PER_WINDOW`,
+  `CURATION_EXTRA_MIN_DISCOUNT`, `CURATION_AFTER_LIMIT_MIN_DISCOUNT` e
+  `CURATION_STRONG_DISCOUNT` (descontos em %). Fica em memória: ao reiniciar, a
+  janela aberta e a contagem do dia recomeçam.
 - Foto da oferta: a foto original da mensagem. Nas mensagens do WhatsApp sem
   foto anexada, é usada a prévia do link (a foto do produto no Mercado Livre).
 - Um mesmo produto não é republicado no mesmo dia (horário de Brasília), venha

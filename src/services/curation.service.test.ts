@@ -131,7 +131,7 @@ describe('CuratedSink', () => {
     assert.equal(sink.publishedToday, 3);
   });
 
-  test('sem extras quando o limite do dia está sendo gasto rápido demais', async () => {
+  test('só a 2ª garantida quando o limite do dia está sendo gasto rápido demais', async () => {
     const inner = fakeSink();
     const now = new Date('2026-12-02T00:00:00');
     const sink = new CuratedSink(inner, { windowMs: 3000, dailyLimit: 48, now: () => now });
@@ -145,9 +145,28 @@ describe('CuratedSink', () => {
 
     for (const key of ['b1', 'b2', 'b3']) await sink.publish(deal(key, 'De R$100 Por R$50'));
     await sink.flush();
-    mock.timers.tick(5000);
-    await settle();
-    assert.equal(sink.publishedToday, 4, 'só a melhor: o ritmo do dia não comporta extras');
+    for (let i = 0; i < 3; i++) {
+      mock.timers.tick(1000);
+      await settle();
+    }
+    assert.deepEqual(inner.published.slice(3), ['b1', 'b2'], 'a 2ª é garantida; a 3ª comum fica fora pelo ritmo');
+  });
+
+  test('a 2ª sai mesmo abaixo de 35% ou sem De/Por, mas não abaixo de 20%', async () => {
+    const run = async (captions: string[]) => {
+      const inner = fakeSink();
+      const sink = new CuratedSink(inner, { windowMs: 3000, now: () => new Date('2026-12-02T20:00:00') });
+      for (const [i, caption] of captions.entries()) await sink.publish(deal(`k${i}`, caption));
+      await sink.flush();
+      for (let i = 0; i < 3; i++) {
+        mock.timers.tick(1000);
+        await settle();
+      }
+      return inner.published;
+    };
+    assert.deepEqual(await run(['De R$100 Por R$57', 'De R$100 Por R$75', 'De R$100 Por R$88']), ['k0', 'k1']);
+    assert.deepEqual(await run(['De R$100 Por R$57', 'sem preço', 'De R$100 Por R$88']), ['k0', 'k1']);
+    assert.deepEqual(await run(['De R$100 Por R$57', 'De R$100 Por R$88']), ['k0']);
   });
 
   test('com maxPerWindow 1 publica só a melhor', async () => {

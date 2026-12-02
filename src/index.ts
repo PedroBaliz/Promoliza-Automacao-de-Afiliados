@@ -20,6 +20,7 @@ import {
   DEFAULT_EXTRA_MIN_DISCOUNT,
   DEFAULT_MAX_PER_DAY,
   DEFAULT_MAX_PER_WINDOW,
+  DEFAULT_SECOND_MIN_DISCOUNT,
   DEFAULT_STRONG_DISCOUNT,
   DEFAULT_WINDOW_MS,
 } from './services/curation.service';
@@ -83,6 +84,7 @@ const curatedSink = new CuratedSink(dealSink, {
   maxPerDay: Math.floor(positiveNumber(process.env.DAILY_DEAL_MAX, DEFAULT_MAX_PER_DAY)),
   maxPerWindow: Math.floor(positiveNumber(process.env.CURATION_MAX_PER_WINDOW, DEFAULT_MAX_PER_WINDOW)),
   extraMinDiscount: percentEnv(process.env.CURATION_EXTRA_MIN_DISCOUNT, DEFAULT_EXTRA_MIN_DISCOUNT),
+  secondMinDiscount: percentEnv(process.env.CURATION_SECOND_MIN_DISCOUNT, DEFAULT_SECOND_MIN_DISCOUNT),
   afterLimitMinDiscount: percentEnv(process.env.CURATION_AFTER_LIMIT_MIN_DISCOUNT, DEFAULT_AFTER_LIMIT_MIN_DISCOUNT),
   strongDiscount: percentEnv(process.env.CURATION_STRONG_DISCOUNT, DEFAULT_STRONG_DISCOUNT),
 });

@@ -12,6 +12,8 @@ import type { Deal, DealSink } from './deal-pipeline';
  * (só as com desconto >= EXTRA_MIN_DISCOUNT) saem espaçadas (WINDOW / MAX_PER_WINDOW).
  * As extras respeitam o ritmo do dia: se a meta diária estiver sendo gasta rápido
  * demais para o horário, sai só a melhor (exceto as fortes, >= STRONG_DISCOUNT).
+ * A 2ª da janela é garantida: sai mesmo abaixo de EXTRA_MIN_DISCOUNT e fora do ritmo,
+ * desde que tenha desconto >= SECOND_MIN_DISCOUNT ou não tenha De/Por.
  *
  * A meta diária (DAILY_LIMIT) não é um teto: depois dela o bot fica exigente — a melhor
  * da janela só sai com desconto >= AFTER_LIMIT_MIN_DISCOUNT e as extras só se forem
@@ -22,6 +24,7 @@ export const DEFAULT_DAILY_LIMIT = 50;
 export const DEFAULT_MAX_PER_DAY = 80;
 export const DEFAULT_MAX_PER_WINDOW = 3;
 export const DEFAULT_EXTRA_MIN_DISCOUNT = 0.35;
+export const DEFAULT_SECOND_MIN_DISCOUNT = 0.2;
 export const DEFAULT_AFTER_LIMIT_MIN_DISCOUNT = 0.5;
 export const DEFAULT_STRONG_DISCOUNT = 0.6;
 const RETRY_DELAY_MS = 30_000;
@@ -70,6 +73,8 @@ export interface CurationOptions {
   maxPerWindow?: number;
   /** Desconto mínimo (0–1) para uma extra sair antes da meta; a melhor sai sempre. */
   extraMinDiscount?: number;
+  /** Desconto mínimo (0–1) da 2ª da janela, que sai garantida (sem De/Por também sai). */
+  secondMinDiscount?: number;
   /** Desconto mínimo (0–1) da melhor da janela depois da meta. */
   afterLimitMinDiscount?: number;
   /** Desconto (0–1) que fura o ritmo do dia e sai como extra mesmo depois da meta. */
@@ -83,6 +88,7 @@ export class CuratedSink implements DealSink {
   private readonly maxPerDay: number;
   private readonly maxPerWindow: number;
   private readonly extraMinDiscount: number;
+  private readonly secondMinDiscount: number;
   private readonly afterLimitMinDiscount: number;
   private readonly strongDiscount: number;
   private readonly now: () => Date;
@@ -106,6 +112,7 @@ export class CuratedSink implements DealSink {
     this.maxPerDay = Math.max(this.dailyLimit, options.maxPerDay ?? DEFAULT_MAX_PER_DAY);
     this.maxPerWindow = Math.max(1, Math.floor(options.maxPerWindow ?? DEFAULT_MAX_PER_WINDOW));
     this.extraMinDiscount = options.extraMinDiscount ?? DEFAULT_EXTRA_MIN_DISCOUNT;
+    this.secondMinDiscount = options.secondMinDiscount ?? DEFAULT_SECOND_MIN_DISCOUNT;
     this.afterLimitMinDiscount = options.afterLimitMinDiscount ?? DEFAULT_AFTER_LIMIT_MIN_DISCOUNT;
     this.strongDiscount = options.strongDiscount ?? DEFAULT_STRONG_DISCOUNT;
     this.now = options.now ?? (() => new Date());
@@ -214,13 +221,19 @@ export class CuratedSink implements DealSink {
   }
 
   /**
-   * Extras da janela, em ordem de desconto. Antes da meta: >= EXTRA_MIN_DISCOUNT, limitadas
-   * pelo ritmo do dia (as fortes furam o ritmo). Depois da meta: só as fortes.
+   * Extras da janela, em ordem de desconto. Antes da meta: a 2ª é garantida (>=
+   * SECOND_MIN_DISCOUNT ou sem De/Por, fora do ritmo); as demais >= EXTRA_MIN_DISCOUNT,
+   * limitadas pelo ritmo do dia (as fortes furam o ritmo). Depois da meta: só as fortes.
    */
   private chooseExtras(rest: Candidate[]): Candidate[] {
     let paced = this.extraAllowance();
     const chosen: Candidate[] = [];
+    if (!this.pastTarget && this.maxPerWindow > 1 && this.sentToday < this.maxPerDay) {
+      const second = rest.find((c) => c.discount === null || c.discount >= this.secondMinDiscount);
+      if (second) chosen.push(second);
+    }
     for (const candidate of rest) {
+      if (chosen.includes(candidate)) continue;
       if (chosen.length >= this.maxPerWindow - 1 || this.sentToday + chosen.length >= this.maxPerDay) break;
       const discount = candidate.discount ?? -1;
       if (discount >= this.strongDiscount) {

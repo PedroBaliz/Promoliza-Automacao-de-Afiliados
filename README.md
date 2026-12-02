@@ -411,6 +411,11 @@ Start-ScheduledTask Promoliza
   máximo um reinício desses a cada 30 min (hora gravada em
   `.local\whatsapp-restart.txt`); durante o reinício, uns 20 s de mensagens não
   são lidos.
+- **Palavras bloqueadas:** `.local\palavras-bloqueadas.txt`, uma por linha
+  (`barraca`, `barraca*` para pegar `barracas`, ou uma expressão como
+  `capa de celular`). Vale para o texto da mensagem e para o nome do produto no
+  link; maiúsculas e acentos não importam. O bot relê o arquivo ao salvar, sem
+  reiniciar. O arquivo é criado com instruções na primeira execução.
 - **Log:** `.local\logs\promoliza.log` (ao passar de 10 MB, o anterior vira
   `promoliza.old.log`).
 - **Parar:** `powershell -ExecutionPolicy Bypass -File scripts\windows\parar.ps1`.

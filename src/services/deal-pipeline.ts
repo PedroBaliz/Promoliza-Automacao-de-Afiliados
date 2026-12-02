@@ -1,5 +1,6 @@
 import { LINK_SLOT } from '../utils/caption';
 import { resolveMercadoLivreLink, shortenUrl } from './link.service';
+import { findBlockedTerm, loadBlocklist } from '../utils/blocklist';
 
 export interface Deal {
   dedupKey: string;
@@ -39,9 +40,24 @@ export async function publishDeals(candidate: DealCandidate, sink: DealSink): Pr
   let imageLoaded = false;
 
   for (const rawUrl of rawUrls) {
-    const deal = await resolveMercadoLivreLink(rawUrl, renderCaption(rawUrl));
+    const messageText = renderCaption(rawUrl);
+    // Palavras bloqueadas no texto: descarta antes de qualquer requisição.
+    const blockedInText = findBlockedTerm(loadBlocklist(), messageText);
+    if (blockedInText) {
+      console.log(`[Promoliza] Oferta ignorada: palavra bloqueada "${blockedInText}" no texto.`);
+      continue;
+    }
+
+    const deal = await resolveMercadoLivreLink(rawUrl, messageText);
     if (!deal) {
       console.log(`${logTag} URL ignorada: não é um link válido do Mercado Livre: ${rawUrl}`);
+      continue;
+    }
+
+    // O nome do produto no link pega o que o texto não diz (ex.: "olha essa!" + link da barraca).
+    const blockedInProduct = findBlockedTerm(loadBlocklist(), new URL(deal.finalUrl).pathname);
+    if (blockedInProduct) {
+      console.log(`[Promoliza] Oferta ignorada: palavra bloqueada "${blockedInProduct}" no nome do produto.`);
       continue;
     }
 

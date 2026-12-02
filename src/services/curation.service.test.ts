@@ -125,7 +125,7 @@ describe('CuratedSink', () => {
     assert.deepEqual(inner.published, ['d80', 'd60']);
     mock.timers.tick(1000);
     await settle();
-    assert.deepEqual(inner.published, ['d80', 'd60', 'd50'], 'abaixo de 45% não sai como extra');
+    assert.deepEqual(inner.published, ['d80', 'd60', 'd50'], 'no máximo 2 extras por janela');
     mock.timers.tick(5000);
     await settle();
     assert.equal(sink.publishedToday, 3);

@@ -53,7 +53,7 @@ Peças usadas:
   rótulos e emojis que ficariam soltos.
 - Curadoria: as ofertas que chegam numa janela de 18 min são ordenadas pelo
   desconto (calculado pelo "De R$X Por R$Y" do texto). A de **maior desconto**
-  sai na hora e até 2 extras, só com desconto de 45% ou mais, saem espaçadas
+  sai na hora e até 2 extras, só com desconto de 35% ou mais, saem espaçadas
   (6 em 6 min). As extras seguem o ritmo do dia: se a meta de 50 estiver sendo
   gasta rápido demais para o horário, sai só a melhor, exceto ofertas fortes
   (60% ou mais), que saem sempre. A meta não é um teto: depois dela, a melhor

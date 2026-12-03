@@ -65,6 +65,13 @@ Peças usadas:
   `CURATION_AFTER_LIMIT_MIN_DISCOUNT` e
   `CURATION_STRONG_DISCOUNT` (descontos em %). Fica em memória: ao reiniciar, a
   janela aberta e a contagem do dia recomeçam.
+- Marcas com prioridade: em `.local/marcas.txt` (criado com uma lista inicial,
+  relido sozinho ao salvar), uma marca por linha; `nike = 20` dá bônus próprio.
+  O ranking usa pontos = desconto% + bônus da marca (`BRAND_BONUS`, padrão 15).
+  Marca só citada ("capinha para iPhone", "compatível com Samsung", "estilo
+  Nike") não conta. Na 3ª vaga, genérico precisa de 45% de desconto real
+  (`GENERIC_EXTRA_MIN_DISCOUNT`) e roupa genérica de 55%
+  (`GENERIC_CLOTHING_MIN_DISCOUNT`); marca precisa de 35 pontos.
 - Foto da oferta: a foto original da mensagem. Nas mensagens do WhatsApp sem
   foto anexada, é usada a prévia do link (a foto do produto no Mercado Livre).
 - Um mesmo produto não é republicado no mesmo dia (horário de Brasília), venha

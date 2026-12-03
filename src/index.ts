@@ -18,6 +18,8 @@ import {
   DEFAULT_AFTER_LIMIT_MIN_DISCOUNT,
   DEFAULT_DAILY_LIMIT,
   DEFAULT_EXTRA_MIN_DISCOUNT,
+  DEFAULT_GENERIC_CLOTHING_MIN_DISCOUNT,
+  DEFAULT_GENERIC_EXTRA_MIN_DISCOUNT,
   DEFAULT_MAX_PER_DAY,
   DEFAULT_MAX_PER_WINDOW,
   DEFAULT_SECOND_MIN_DISCOUNT,
@@ -25,6 +27,7 @@ import {
   DEFAULT_WINDOW_MS,
 } from './services/curation.service';
 import { parseAffiliateTag } from './utils/affiliate';
+import { DEFAULT_BRAND_BONUS } from './utils/brands';
 import { buildCaption, TELEGRAM_TEXT_LIMIT } from './utils/caption';
 import { describeError } from './utils/errors';
 
@@ -87,6 +90,12 @@ const curatedSink = new CuratedSink(dealSink, {
   secondMinDiscount: percentEnv(process.env.CURATION_SECOND_MIN_DISCOUNT, DEFAULT_SECOND_MIN_DISCOUNT),
   afterLimitMinDiscount: percentEnv(process.env.CURATION_AFTER_LIMIT_MIN_DISCOUNT, DEFAULT_AFTER_LIMIT_MIN_DISCOUNT),
   strongDiscount: percentEnv(process.env.CURATION_STRONG_DISCOUNT, DEFAULT_STRONG_DISCOUNT),
+  brandBonus: positiveNumber(process.env.BRAND_BONUS, DEFAULT_BRAND_BONUS),
+  genericExtraMinDiscount: percentEnv(process.env.GENERIC_EXTRA_MIN_DISCOUNT, DEFAULT_GENERIC_EXTRA_MIN_DISCOUNT),
+  genericClothingMinDiscount: percentEnv(
+    process.env.GENERIC_CLOTHING_MIN_DISCOUNT,
+    DEFAULT_GENERIC_CLOTHING_MIN_DISCOUNT,
+  ),
 });
 
 const MAX_WHATSAPP_QUEUE = 50;

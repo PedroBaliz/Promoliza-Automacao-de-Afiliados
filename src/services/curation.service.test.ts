@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { TelegramTransientError } from '../providers/telegram.provider';
 import { CuratedSink, parseDiscount } from './curation.service';
 import type { Deal, DealSink } from './deal-pipeline';
+import { classifyProduct, parseBrands } from '../utils/brands';
+
+const BRANDS = parseBrands(['nike = 20', 'jbl', 'lacoste'].join(String.fromCharCode(10)), 15);
+const classify = (d: Deal) => classifyProduct(BRANDS, d.sourceCaption);
 
 describe('parseDiscount', () => {
   test('formatos dos grupos de origem', () => {
@@ -222,5 +226,54 @@ describe('CuratedSink', () => {
       await settle();
     }
     assert.deepEqual(inner.published.slice(3), ['forte1', 'forte2'], '65% fura o ritmo; 50% não');
+  });
+
+  describe('marcas', () => {
+    const at20h = () => new Date('2026-12-02T20:00:00');
+    async function runWindow(captions: Record<string, string>) {
+      const inner = fakeSink();
+      const sink = new CuratedSink(inner, { windowMs: 3000, classify, now: at20h });
+      for (const [key, caption] of Object.entries(captions)) await sink.publish(deal(key, caption));
+      await sink.flush();
+      for (let i = 0; i < 3; i++) {
+        mock.timers.tick(1000);
+        await settle();
+      }
+      return inner.published;
+    }
+
+    test('janela movimentada: genérico que compensa vence; marca passa à frente das genéricas', async () => {
+      const published = await runWindow({
+        capinha: 'Capinha genérica De R$100 Por R$30',
+        camisetas: 'Kit 5 Camisetas Básicas De R$100 Por R$45',
+        airfryer: 'Air Fryer 4L De R$100 Por R$50',
+        nike: 'Tênis Nike Revolution De R$100 Por R$60',
+        jbl: 'Fone JBL Tune De R$100 Por R$65',
+        lacoste: 'Polo Lacoste De R$100 Por R$75',
+      });
+      // capinha 70; nike 40+20=60; camisetas 55 (roupa genérica, atinge 55%); jbl 35+15=50; airfryer 50
+      assert.deepEqual(published, ['capinha', 'nike', 'camisetas']);
+    });
+
+    test('janela fraca: marca vence e genérico abaixo de 45% não vira 3ª', async () => {
+      const published = await runWindow({
+        mochila: 'Mochila De R$100 Por R$60',
+        jbl: 'Fone JBL De R$100 Por R$70',
+        garrafa: 'Garrafa térmica De R$100 Por R$67',
+      });
+      // jbl 30+15=45 (1ª); mochila 40 (2ª garantida); garrafa 33% genérica < 45% (fora)
+      assert.deepEqual(published, ['jbl', 'mochila']);
+    });
+
+    test('roupa genérica precisa de 55% para ser 3ª; genérico comum, de 45%', async () => {
+      const published = await runWindow({
+        top: 'Smart TV De R$100 Por R$20',
+        segunda: 'Air Fryer De R$100 Por R$40',
+        camisa: 'Camisa Social De R$100 Por R$50',
+        panela: 'Jogo de Panelas De R$100 Por R$53',
+      });
+      // top 80; segunda 60 (2ª); panela 47% genérico >= 45% (3ª); camisa 50% roupa < 55% (fora)
+      assert.deepEqual(published, ['top', 'segunda', 'panela']);
+    });
   });
 });

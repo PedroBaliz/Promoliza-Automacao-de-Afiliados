@@ -1,4 +1,5 @@
 import { TelegramTransientError } from '../providers/telegram.provider';
+import { classifyProduct, DEFAULT_BRAND_BONUS, loadBrands, type ProductClass } from '../utils/brands';
 import { describeError } from '../utils/errors';
 import type { Deal, DealSink } from './deal-pipeline';
 
@@ -18,6 +19,11 @@ import type { Deal, DealSink } from './deal-pipeline';
  * A meta diária (DAILY_LIMIT) não é um teto: depois dela o bot fica exigente — a melhor
  * da janela só sai com desconto >= AFTER_LIMIT_MIN_DISCOUNT e as extras só se forem
  * fortes. O teto de verdade (MAX_PER_DAY) é só um freio de emergência.
+ *
+ * Marcas: o ranking usa pontos = desconto% + bônus da marca (.local/marcas.txt). A 1ª e a
+ * 2ª seguem os pontos. Na 3ª, marca precisa de EXTRA_MIN_DISCOUNT em pontos; genérico
+ * precisa de GENERIC_EXTRA_MIN_DISCOUNT de desconto real, e roupa genérica, de
+ * GENERIC_CLOTHING_MIN_DISCOUNT. Os pisos depois da meta usam o desconto real.
  */
 export const DEFAULT_WINDOW_MS = 18 * 60_000;
 export const DEFAULT_DAILY_LIMIT = 50;
@@ -27,6 +33,8 @@ export const DEFAULT_EXTRA_MIN_DISCOUNT = 0.35;
 export const DEFAULT_SECOND_MIN_DISCOUNT = 0.2;
 export const DEFAULT_AFTER_LIMIT_MIN_DISCOUNT = 0.5;
 export const DEFAULT_STRONG_DISCOUNT = 0.6;
+export const DEFAULT_GENERIC_EXTRA_MIN_DISCOUNT = 0.45;
+export const DEFAULT_GENERIC_CLOTHING_MIN_DISCOUNT = 0.55;
 const RETRY_DELAY_MS = 30_000;
 const MAX_TRANSIENT_RETRIES = 10;
 const DAY_MS = 24 * 60 * 60_000;
@@ -61,6 +69,25 @@ function percent(value: number): string {
 interface Candidate {
   deal: Deal;
   discount: number | null;
+  product: ProductClass;
+  /** Pontos do ranking: desconto% + bônus da marca; sem De/Por vale -1. */
+  score: number;
+}
+
+function describeCandidate({ discount, product, score }: Candidate): string {
+  if (discount === null) return `desconto sem De/Por${product.brand ? `, marca ${product.brand}` : ''}`;
+  if (product.brand) return `desconto ${formatDiscount(discount)}, marca ${product.brand} +${product.bonus} → ${score} pts`;
+  return `desconto ${formatDiscount(discount)}${product.clothing ? ', roupa sem marca' : ''}`;
+}
+
+function classifyWithBrandsFile(deal: Deal, brandBonus: number): ProductClass {
+  let pathname = '';
+  try {
+    pathname = new URL(deal.affiliateUrl).pathname;
+  } catch {
+    // link sem formato de URL: usa só o texto
+  }
+  return classifyProduct(loadBrands(undefined, brandBonus), deal.sourceCaption, pathname);
 }
 
 export interface CurationOptions {
@@ -79,6 +106,14 @@ export interface CurationOptions {
   afterLimitMinDiscount?: number;
   /** Desconto (0–1) que fura o ritmo do dia e sai como extra mesmo depois da meta. */
   strongDiscount?: number;
+  /** Desconto real mínimo (0–1) de um genérico (sem marca da lista) para sair como 3ª. */
+  genericExtraMinDiscount?: number;
+  /** Desconto real mínimo (0–1) de uma roupa genérica para sair como 3ª. */
+  genericClothingMinDiscount?: number;
+  /** Bônus padrão das marcas de .local/marcas.txt sem bônus próprio. */
+  brandBonus?: number;
+  /** Marca e tipo do produto (padrão: .local/marcas.txt). */
+  classify?: (deal: Deal) => ProductClass;
   now?: () => Date;
 }
 
@@ -91,6 +126,9 @@ export class CuratedSink implements DealSink {
   private readonly secondMinDiscount: number;
   private readonly afterLimitMinDiscount: number;
   private readonly strongDiscount: number;
+  private readonly genericExtraMinDiscount: number;
+  private readonly genericClothingMinDiscount: number;
+  private readonly classify: (deal: Deal) => ProductClass;
   private readonly now: () => Date;
   private candidates: Candidate[] = [];
   /** Extras já escolhidas, esperando a vez de sair. */
@@ -115,6 +153,10 @@ export class CuratedSink implements DealSink {
     this.secondMinDiscount = options.secondMinDiscount ?? DEFAULT_SECOND_MIN_DISCOUNT;
     this.afterLimitMinDiscount = options.afterLimitMinDiscount ?? DEFAULT_AFTER_LIMIT_MIN_DISCOUNT;
     this.strongDiscount = options.strongDiscount ?? DEFAULT_STRONG_DISCOUNT;
+    this.genericExtraMinDiscount = options.genericExtraMinDiscount ?? DEFAULT_GENERIC_EXTRA_MIN_DISCOUNT;
+    this.genericClothingMinDiscount = options.genericClothingMinDiscount ?? DEFAULT_GENERIC_CLOTHING_MIN_DISCOUNT;
+    const brandBonus = options.brandBonus ?? DEFAULT_BRAND_BONUS;
+    this.classify = options.classify ?? ((deal) => classifyWithBrandsFile(deal, brandBonus));
     this.now = options.now ?? (() => new Date());
   }
 
@@ -130,9 +172,12 @@ export class CuratedSink implements DealSink {
   async publish(deal: Deal): Promise<void> {
     if (this.ceilingReached()) return;
     const discount = parseDiscount(deal.sourceCaption);
-    this.candidates.push({ deal, discount });
+    const product = this.classify(deal);
+    const score = discount === null ? -1 : Math.round(discount * 100) + product.bonus;
+    const candidate: Candidate = { deal, discount, product, score };
+    this.candidates.push(candidate);
     console.log(
-      `[Curadoria] Oferta na janela (${this.candidates.length} candidata(s); desconto ${formatDiscount(discount)}).`,
+      `[Curadoria] Oferta na janela (${this.candidates.length} candidata(s); ${describeCandidate(candidate)}).`,
     );
     if (!this.timer) this.schedule(this.windowMs);
   }
@@ -220,16 +265,25 @@ export class CuratedSink implements DealSink {
     return Math.max(0, Math.min(budget, this.dailyLimit) - this.sentToday);
   }
 
+  /** Se a oferta passa no piso das extras comuns (3ª em diante). */
+  private qualifiesAsExtra({ discount, product, score }: Candidate): boolean {
+    if (discount === null) return false;
+    if (product.brand) return score >= Math.round(this.extraMinDiscount * 100);
+    return discount >= (product.clothing ? this.genericClothingMinDiscount : this.genericExtraMinDiscount);
+  }
+
   /**
-   * Extras da janela, em ordem de desconto. Antes da meta: a 2ª é garantida (>=
-   * SECOND_MIN_DISCOUNT ou sem De/Por, fora do ritmo); as demais >= EXTRA_MIN_DISCOUNT,
-   * limitadas pelo ritmo do dia (as fortes furam o ritmo). Depois da meta: só as fortes.
+   * Extras da janela, em ordem de pontos. Antes da meta: a 2ª é garantida (>=
+   * SECOND_MIN_DISCOUNT em pontos ou sem De/Por, fora do ritmo); as demais precisam do
+   * piso de marca/genérico e respeitam o ritmo do dia (as fortes furam o ritmo).
+   * Depois da meta: só as fortes (desconto real).
    */
   private chooseExtras(rest: Candidate[]): Candidate[] {
     let paced = this.extraAllowance();
     const chosen: Candidate[] = [];
     if (!this.pastTarget && this.maxPerWindow > 1 && this.sentToday < this.maxPerDay) {
-      const second = rest.find((c) => c.discount === null || c.discount >= this.secondMinDiscount);
+      const minSecond = Math.round(this.secondMinDiscount * 100);
+      const second = rest.find((c) => c.discount === null || c.score >= minSecond);
       if (second) chosen.push(second);
     }
     for (const candidate of rest) {
@@ -238,7 +292,7 @@ export class CuratedSink implements DealSink {
       const discount = candidate.discount ?? -1;
       if (discount >= this.strongDiscount) {
         chosen.push(candidate);
-      } else if (!this.pastTarget && discount >= this.extraMinDiscount && paced > 0) {
+      } else if (!this.pastTarget && paced > 0 && this.qualifiesAsExtra(candidate)) {
         chosen.push(candidate);
         paced--;
       }
@@ -266,7 +320,8 @@ export class CuratedSink implements DealSink {
     // Extras que ainda não saíram voltam a concorrer com a janela nova.
     clearTimeout(this.extraTimer);
     this.extraTimer = undefined;
-    const ranked = [...this.extras, ...this.candidates].sort((a, b) => (b.discount ?? -1) - (a.discount ?? -1));
+    // Ordem estável: no empate de pontos, vence quem chegou primeiro.
+    const ranked = [...this.extras, ...this.candidates].sort((a, b) => b.score - a.score);
     if (ranked.length === 0) return;
 
     // Depois da meta, a melhor só sai se o desconto for alto.
@@ -300,7 +355,7 @@ export class CuratedSink implements DealSink {
       chosenExtras = this.chooseExtras(eligible.slice(index + 1));
       const discarded = ranked.length - 1 - chosenExtras.length;
       console.log(
-        `[Curadoria] Publicada a melhor de ${ranked.length} (desconto ${formatDiscount(candidate.discount)}); ` +
+        `[Curadoria] Publicada a melhor de ${ranked.length} (${describeCandidate(candidate)}); ` +
           `${chosenExtras.length} extra(s) na fila, ${discarded} descartada(s). ${this.counter}`,
       );
       break;
@@ -332,7 +387,7 @@ export class CuratedSink implements DealSink {
       await this.inner.publish(extra.deal);
       this.countPublished();
       console.log(
-        `[Curadoria] Publicada extra (desconto ${formatDiscount(extra.discount)}); ` +
+        `[Curadoria] Publicada extra (${describeCandidate(extra)}); ` +
           `${this.extras.length} na fila. ${this.counter}`,
       );
     } catch (error) {

@@ -230,6 +230,7 @@ e `tag`) são sempre removidos antes de aplicar a sua tag.
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | Token do bot que publica. |
 | `TELEGRAM_CHAT_ID` | ID do grupo ou canal de destino. |
+| `TELEGRAM_ADMIN_CHAT_ID` | Opcional. Seu chat particular com o bot: recebe avisos quando o WhatsApp cai de vez e quando volta. |
 | `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | Credenciais de [my.telegram.org](https://my.telegram.org). |
 | `TELEGRAM_SOURCE_PHONE` | Telefone da conta que lê as origens, com DDI. |
 | `TELEGRAM_SOURCE_CHATS` | Origens separadas por vírgula: `@username` ou ID numérico. **Não** use o nome exibido do grupo. |
@@ -429,9 +430,12 @@ Start-ScheduledTask Promoliza
   queda seguida, até 5 min.
 - Se o WhatsApp falhar com o código 405 cinco vezes seguidas (reconexão travada
   depois de uma queda de rede), o bot sai de propósito para subir do zero. No
-  máximo um reinício desses a cada 30 min (hora gravada em
-  `.local\whatsapp-restart.txt`); durante o reinício, uns 20 s de mensagens não
-  são lidos.
+  máximo um reinício desses a cada 30 min, e no máximo 2 seguidos sem conectar
+  (estado em `.local\whatsapp-restart.txt`, apagado quando o WhatsApp conecta).
+  Se o 405 continuar depois disso, o bot para de reiniciar (cada reinício perde a
+  janela aberta da curadoria), segue publicando só no Telegram e tenta o WhatsApp
+  a cada poucos minutos. Com `TELEGRAM_ADMIN_CHAT_ID`, você recebe um aviso
+  particular quando o WhatsApp cai de vez e outro quando ele volta.
 - **Palavras bloqueadas:** `.local\palavras-bloqueadas.txt`, uma por linha
   (`barraca`, `barraca*` para pegar `barracas`, ou uma expressão como
   `capa de celular`). Vale para o texto da mensagem e para o nome do produto no

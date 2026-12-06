@@ -56,6 +56,33 @@ describe('TelegramProvider', () => {
     assert.equal(calls.length, 0);
   });
 
+  test('aviso ao administrador vai só para TELEGRAM_ADMIN_CHAT_ID, e nada sem ele', async () => {
+    const calls = mockPost(() => undefined);
+    delete process.env.TELEGRAM_ADMIN_CHAT_ID;
+    assert.equal(await new TelegramProvider().sendAdminAlert('WhatsApp caiu'), false);
+    assert.equal(calls.length, 0);
+
+    process.env.TELEGRAM_ADMIN_CHAT_ID = '555';
+    try {
+      assert.equal(await new TelegramProvider().sendAdminAlert('WhatsApp caiu'), true);
+      assert.equal(calls[0].method, 'sendMessage');
+      assert.equal(calls[0].body.chat_id, '555');
+      assert.match(calls[0].body.text, /WhatsApp caiu/);
+    } finally {
+      delete process.env.TELEGRAM_ADMIN_CHAT_ID;
+    }
+  });
+
+  test('aviso ao administrador não lança erro se a API falhar', async () => {
+    mockPost(() => ({ status: 500 }));
+    process.env.TELEGRAM_ADMIN_CHAT_ID = '555';
+    try {
+      assert.equal(await new TelegramProvider().sendAdminAlert('x'), false);
+    } finally {
+      delete process.env.TELEGRAM_ADMIN_CHAT_ID;
+    }
+  });
+
   test('sem imagem envia sendMessage com texto e link', async () => {
     const calls = mockPost(() => undefined);
     await new TelegramProvider().sendConvertedMessage('Oferta', LINK);

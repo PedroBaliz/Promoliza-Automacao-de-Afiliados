@@ -140,6 +140,16 @@ async function start(): Promise<void> {
   }
 
   whatsappProvider.onStuckConnection(() => void shutdown(1));
+  // Aviso particular ao dono (TELEGRAM_ADMIN_CHAT_ID) quando o WhatsApp cai de vez e quando volta.
+  whatsappProvider.onOutage((event) => {
+    const text =
+      event.type === 'down'
+        ? `⚠️ WhatsApp fora do ar.\n\n${event.reason}`
+        : '✅ WhatsApp voltou a funcionar. As ofertas voltaram a sair nos dois grupos.';
+    void telegramProvider.sendAdminAlert(text).then((sent) => {
+      if (!sent) console.log('[Promoliza] Aviso ao administrador não enviado (TELEGRAM_ADMIN_CHAT_ID vazio ou falhou).');
+    });
+  });
   if (whatsappProvider.enabled) {
     // Não espera o WhatsApp: ele conecta em paralelo e uma falha dele não impede o Telegram.
     whatsappProvider.start().catch((error: unknown) => {

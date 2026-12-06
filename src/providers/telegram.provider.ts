@@ -51,10 +51,27 @@ function toTelegramError(error: unknown): Error {
 export class TelegramProvider {
   private readonly botToken: string;
   private readonly chatId: string;
+  private readonly adminChatId: string;
 
   constructor() {
     this.botToken = process.env.TELEGRAM_BOT_TOKEN || '';
     this.chatId = process.env.TELEGRAM_CHAT_ID || '';
+    this.adminChatId = process.env.TELEGRAM_ADMIN_CHAT_ID || '';
+  }
+
+  /**
+   * Aviso particular para o dono do bot (TELEGRAM_ADMIN_CHAT_ID), nunca para o grupo.
+   * Sem o chat configurado, não envia nada. Nunca lança erro.
+   */
+  async sendAdminAlert(text: string): Promise<boolean> {
+    if (!this.botToken || !this.adminChatId) return false;
+    try {
+      await this.call('sendMessage', { chat_id: this.adminChatId, text: `🤖 Promoliza\n\n${text}` });
+      return true;
+    } catch (error) {
+      console.warn(`[TelegramProvider] Não foi possível enviar o aviso ao administrador: ${describeError(error)}`);
+      return false;
+    }
   }
 
   async sendConvertedMessage(sourceCaption: string, affiliateUrl: string, image?: Buffer): Promise<void> {

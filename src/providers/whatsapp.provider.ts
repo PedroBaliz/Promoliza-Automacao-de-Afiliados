@@ -10,7 +10,18 @@ import qrcode from 'qrcode-terminal';
 import { config } from '../config/env.config';
 import { describeError } from '../utils/errors';
 import { sleep, withTimeout } from '../utils/timeout';
-import { readLastRestart, recordRestart, shouldRestart, STUCK_405_THRESHOLD } from '../utils/restart-guard';
+import {
+  clearRestarts,
+  MAX_FAILED_RESTARTS,
+  readRestartState,
+  recordRestart,
+  restartsExhausted,
+  shouldRestart,
+  STUCK_405_THRESHOLD,
+} from '../utils/restart-guard';
+
+/** Mudança de estado do WhatsApp que merece aviso ao dono do bot. */
+export type WhatsAppOutageEvent = { type: 'down'; reason: string } | { type: 'up' };
 
 type Baileys = typeof import('@whiskeysockets/baileys');
 
@@ -38,6 +49,8 @@ export class WhatsAppProvider {
   private consecutive405 = 0;
   private cooldownLogged = false;
   private stuckHandler: (() => void) | null = null;
+  private outageHandler: ((event: WhatsAppOutageEvent) => void) | null = null;
+  private outageReported = false;
   private reconnectTimer: NodeJS.Timeout | undefined;
   private readonly connectionReady: Promise<void>;
   private resolveReady!: () => void;
@@ -69,6 +82,29 @@ export class WhatsAppProvider {
    */
   onStuckConnection(handler: () => void): void {
     this.stuckHandler = handler;
+  }
+
+  /**
+   * Avisa quando o WhatsApp cai de vez (sessão encerrada, ou 405 que não passou com os
+   * reinícios) e quando ele volta depois de um aviso de queda.
+   */
+  onOutage(handler: (event: WhatsAppOutageEvent) => void): void {
+    this.outageHandler = handler;
+  }
+
+  private reportOutage(event: WhatsAppOutageEvent): void {
+    if (event.type === 'down') {
+      if (this.outageReported) return;
+      this.outageReported = true;
+    } else {
+      if (!this.outageReported) return;
+      this.outageReported = false;
+    }
+    try {
+      this.outageHandler?.(event);
+    } catch (error) {
+      console.error(`❌ [WhatsApp] Erro ao avisar sobre a conexão: ${describeError(error)}`);
+    }
   }
 
   /** Recebe as mensagens novas dos grupos de WHATSAPP_SOURCE_JIDS (exceto as enviadas por esta conta). */
@@ -167,8 +203,10 @@ export class WhatsAppProvider {
         this.reconnectAttempts = 0;
         this.consecutive405 = 0;
         this.cooldownLogged = false;
+        clearRestarts();
         this.resolveReady();
         console.log('[WhatsApp] Conectado com sucesso.');
+        this.reportOutage({ type: 'up' });
       }
 
       if (connection === 'close') {
@@ -195,13 +233,30 @@ export class WhatsAppProvider {
       this.stopped = true;
       this.disposeSocket();
       console.error(`❌ [WhatsApp] ${fatal[statusCode]} Publicação no WhatsApp desativada; o Telegram continua normalmente.`);
+      this.reportOutage({ type: 'down', reason: fatal[statusCode] });
       return;
     }
 
     this.consecutive405 = statusCode === STUCK_STATUS ? this.consecutive405 + 1 : 0;
     if (this.consecutive405 >= STUCK_405_THRESHOLD && this.stuckHandler) {
       const now = Date.now();
-      if (shouldRestart(this.consecutive405, readLastRestart(), now)) {
+      const restartState = readRestartState();
+      if (restartsExhausted(restartState)) {
+        if (!this.cooldownLogged) {
+          this.cooldownLogged = true;
+          console.warn(
+            `[WhatsApp] ${STUCK_STATUS} persistente mesmo depois de ${MAX_FAILED_RESTARTS} reinício(s); sem reiniciar ` +
+              'de novo. Publicando só no Telegram; o WhatsApp segue tentando a cada poucos minutos.',
+          );
+        }
+        this.reportOutage({
+          type: 'down',
+          reason:
+            `O WhatsApp recusa a conexão (erro ${STUCK_STATUS}) mesmo depois de ${MAX_FAILED_RESTARTS} reinício(s). ` +
+            'O bot segue publicando só no Telegram e tenta o WhatsApp a cada poucos minutos. ' +
+            'Se não voltar, pode ser preciso atualizar a biblioteca do WhatsApp (Baileys) ou conectar a sessão de novo.',
+        });
+      } else if (shouldRestart(this.consecutive405, restartState, now)) {
         recordRestart(now);
         this.stopped = true;
         this.disposeSocket();
@@ -210,8 +265,7 @@ export class WhatsAppProvider {
         );
         this.stuckHandler();
         return;
-      }
-      if (!this.cooldownLogged) {
+      } else if (!this.cooldownLogged) {
         this.cooldownLogged = true;
         console.warn(
           `[WhatsApp] ${STUCK_STATUS} persistente, mas já houve um reinício há menos de 30 min; seguindo só com novas tentativas.`,

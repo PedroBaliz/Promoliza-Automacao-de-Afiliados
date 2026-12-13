@@ -424,6 +424,9 @@ Start-ScheduledTask Promoliza
 - `instalar.ps1` registra a tarefa agendada **Promoliza**, que roda
   `scripts\windows\iniciar.ps1` 1 minuto após o logon, sem janela (dentro de
   `conhost.exe --headless`, para fechar um terminal não derrubar o bot).
+  A tarefa também é disparada a cada 5 min: se o bot já está rodando, nada
+  acontece; se algo de fora o encerrou (por exemplo, um instalador do Windows
+  ou do Office fechando processos), ele volta sozinho.
   Não precisa de administrador. `-SemSuspensao` é opcional: impede o Windows de
   suspender ou hibernar **com o carregador ligado**.
 - `iniciar.ps1` reinicia o bot se ele cair: espera 10 s e dobra a espera a cada
@@ -444,7 +447,10 @@ Start-ScheduledTask Promoliza
 - **Log:** `.local\logs\promoliza.log` (ao passar de 10 MB, o anterior vira
   `promoliza.old.log`).
 - **Parar:** `powershell -ExecutionPolicy Bypass -File scripts\windows\parar.ps1`.
-- **Ligar de novo:** `Start-ScheduledTask Promoliza`.
+  Ele desativa a tarefa; só `Stop-ScheduledTask` seria desfeito em até 5 min
+  (e, com `npm run dev` aberto, daria `AUTH_KEY_DUPLICATED` no Telegram).
+  A tarefa fica desativada também depois de reiniciar o PC, até rodar `ligar.ps1`.
+- **Ligar de novo:** `powershell -ExecutionPolicy Bypass -File scripts\windows\ligar.ps1`.
 - **Atualizar:** depois de `git pull`, rode `npm run build`, pare e ligue de novo.
 - **Remover:** `Unregister-ScheduledTask Promoliza`.
 

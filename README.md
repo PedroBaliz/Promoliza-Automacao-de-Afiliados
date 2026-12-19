@@ -64,7 +64,8 @@ Peças usadas:
   `CURATION_SECOND_MIN_DISCOUNT`, `CURATION_EXTRA_MIN_DISCOUNT`,
   `CURATION_AFTER_LIMIT_MIN_DISCOUNT` e
   `CURATION_STRONG_DISCOUNT` (descontos em %). Fica em memória: ao reiniciar, a
-  janela aberta e a contagem do dia recomeçam.
+  janela aberta e a contagem do dia recomeçam (exceto a dos limites por
+  categoria, logo abaixo).
 - Marcas com prioridade: em `.local/marcas.txt` (criado com uma lista inicial,
   relido sozinho ao salvar), uma marca por linha; `nike = 20` dá bônus próprio.
   O ranking usa pontos = desconto% + bônus da marca (`BRAND_BONUS`, padrão 15).
@@ -72,6 +73,16 @@ Peças usadas:
   Nike") não conta. Na 3ª vaga, genérico precisa de 45% de desconto real
   (`GENERIC_EXTRA_MIN_DISCOUNT`) e roupa genérica de 55%
   (`GENERIC_CLOTHING_MIN_DISCOUNT`); marca precisa de 35 pontos.
+- Limite diário por categoria: em `.local/limites-diarios.txt` (criado com
+  `perfume: 6` e `beleza: 5`, relido sozinho ao salvar), uma categoria por
+  linha: `nome: limite | termo | termo`. Os termos seguem a regra das palavras
+  bloqueadas e valem para o texto e o link da oferta. Depois do limite, as
+  ofertas da categoria são descartadas até a meia-noite, inclusive as fortes
+  (60% ou mais); o log mostra `Oferta descartada: limite de N de "nome" do dia
+  atingido`. Limite `0` bloqueia a categoria. Cada oferta conta só
+  na primeira categoria que a reconhece (perfume da Natura conta como perfume).
+  Diferente da meta diária, essa contagem fica gravada em
+  `.local/limites-hoje.json` e continua valendo depois de um reinício.
 - Foto da oferta: a foto original da mensagem. Nas mensagens do WhatsApp sem
   foto anexada, é usada a prévia do link (a foto do produto no Mercado Livre).
   Se a mensagem tinha foto mas o download falhou, a oferta não sai só com o
@@ -137,12 +148,16 @@ src/
 │   ├── telegram-source.service.ts  # Leitura das origens do Telegram
 │   ├── whatsapp-source.service.ts  # Leitura das origens do WhatsApp
 │   ├── link.service.ts             # Extração, resolução e encurtamento de URLs
+│   ├── curation.service.ts         # Curadoria por janela: ranking, meta e limites diários
 │   └── database.service.ts         # Histórico de produtos publicados (dedup)
 ├── scripts/
 │   ├── generate-session.ts         # npm run session: gera a sessão do Telegram
 │   └── whatsapp-groups.ts          # npm run whatsapp-groups: lista os JIDs dos grupos
 ├── utils/
 │   ├── affiliate.ts                # Montagem do link afiliado
+│   ├── blocklist.ts                # Palavras bloqueadas (.local/palavras-bloqueadas.txt)
+│   ├── brands.ts                   # Marcas com prioridade (.local/marcas.txt)
+│   ├── daily-caps.ts               # Limites diários por categoria (.local/limites-diarios.txt)
 │   ├── caption.ts                  # Montagem e corte da legenda
 │   ├── errors.ts                   # Mensagens de erro sem segredos
 │   └── timeout.ts                  # Tempo limite para chamadas externas
@@ -156,6 +171,9 @@ src/
   Docker (veja [Rodar no Windows sem Docker](#rodar-no-windows-sem-docker)).
 - `.local/` é criada em tempo de execução e não é versionada. Ela guarda:
   - `.local/posted-products.json`: histórico de produtos publicados;
+  - `.local/palavras-bloqueadas.txt` e `.local/marcas.txt`: listas editáveis;
+  - `.local/limites-diarios.txt`: limites diários por categoria (editável);
+  - `.local/limites-hoje.json`: contagem do dia por categoria;
   - `.local/whatsapp-session/`: sessão do WhatsApp;
   - `.local/logs/`: log do bot quando roda pelos scripts do Windows.
 
@@ -454,6 +472,9 @@ Start-ScheduledTask Promoliza
   `capa de celular`). Vale para o texto da mensagem e para o nome do produto no
   link; maiúsculas e acentos não importam. O bot relê o arquivo ao salvar, sem
   reiniciar. O arquivo é criado com instruções na primeira execução.
+- **Limites por categoria:** `.local\limites-diarios.txt`, por exemplo
+  `perfume: 6 | perfume* | parfum* | lattafa`. Para mudar o limite, troque o
+  número e salve; o bot relê sem reiniciar.
 - **Log:** `.local\logs\promoliza.log` (ao passar de 10 MB, o anterior vira
   `promoliza.old.log`).
 - **Parar:** `powershell -ExecutionPolicy Bypass -File scripts\windows\parar.ps1`.

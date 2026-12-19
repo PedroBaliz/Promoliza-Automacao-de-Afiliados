@@ -1,6 +1,9 @@
+import fs from 'fs';
+import path from 'path';
 import { TelegramTransientError } from '../providers/telegram.provider';
 import { classifyProduct, DEFAULT_BRAND_BONUS, loadBrands, type ProductClass } from '../utils/brands';
 import { describeError } from '../utils/errors';
+import { type CategoryCap, loadDailyCaps, matchCategory } from '../utils/daily-caps';
 import type { Deal, DealSink } from './deal-pipeline';
 
 /**
@@ -24,6 +27,10 @@ import type { Deal, DealSink } from './deal-pipeline';
  * 2ª seguem os pontos. Na 3ª, marca precisa de EXTRA_MIN_DISCOUNT em pontos; genérico
  * precisa de GENERIC_EXTRA_MIN_DISCOUNT de desconto real, e roupa genérica, de
  * GENERIC_CLOTHING_MIN_DISCOUNT. Os pisos depois da meta usam o desconto real.
+ *
+ * Limites por categoria (.local/limites-diarios.txt, ex.: perfume: 6): depois de N ofertas
+ * da categoria no dia, as seguintes dela são descartadas até a meia-noite. Essa contagem
+ * (diferente da meta do dia) fica gravada em .local/limites-hoje.json e sobrevive a reinícios.
  */
 export const DEFAULT_WINDOW_MS = 18 * 60_000;
 export const DEFAULT_DAILY_LIMIT = 50;
@@ -38,6 +45,31 @@ export const DEFAULT_GENERIC_CLOTHING_MIN_DISCOUNT = 0.55;
 const RETRY_DELAY_MS = 30_000;
 const MAX_TRANSIENT_RETRIES = 10;
 const DAY_MS = 24 * 60 * 60_000;
+/** Contagem do dia por categoria, gravada para o limite valer mesmo depois de um reinício. */
+export const CATEGORY_STATE_FILE = path.resolve(process.cwd(), '.local', 'limites-hoje.json');
+
+function loadCategoryCounts(file: string | null, day: string): Map<string, number> {
+  if (!file) return new Map();
+  try {
+    const state = JSON.parse(fs.readFileSync(file, 'utf8')) as { day?: string; counts?: Record<string, number> };
+    if (state.day !== day || !state.counts) return new Map();
+    return new Map(Object.entries(state.counts).filter(([, n]) => Number.isInteger(n) && n > 0 && n <= 10_000));
+  } catch {
+    return new Map(); // arquivo ainda não existe ou ilegível: começa do zero
+  }
+}
+
+function saveCategoryCounts(file: string | null, day: string, counts: Map<string, number>): void {
+  if (!file) return;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const temporaryPath = `${file}.tmp`;
+    fs.writeFileSync(temporaryPath, JSON.stringify({ day, counts: Object.fromEntries(counts) }), 'utf8');
+    fs.renameSync(temporaryPath, file);
+  } catch (error) {
+    console.warn(`[Curadoria] Não foi possível gravar ${file}: ${describeError(error)}`);
+  }
+}
 
 function parseBrl(value: string): number {
   return Number.parseFloat(value.replace(/\./g, '').replace(',', '.'));
@@ -72,12 +104,24 @@ interface Candidate {
   product: ProductClass;
   /** Pontos do ranking: desconto% + bônus da marca; sem De/Por vale -1. */
   score: number;
+  /** Categoria com limite diário (ex.: perfume), se a oferta for de uma. */
+  category: CategoryCap | null;
 }
 
 function describeCandidate({ discount, product, score }: Candidate): string {
   if (discount === null) return `desconto sem De/Por${product.brand ? `, marca ${product.brand}` : ''}`;
   if (product.brand) return `desconto ${formatDiscount(discount)}, marca ${product.brand} +${product.bonus} → ${score} pts`;
   return `desconto ${formatDiscount(discount)}${product.clothing ? ', roupa sem marca' : ''}`;
+}
+
+function categoryFromCapsFile(deal: Deal): CategoryCap | null {
+  let pathname = '';
+  try {
+    pathname = new URL(deal.affiliateUrl).pathname;
+  } catch {
+    // link sem formato de URL: usa só o texto
+  }
+  return matchCategory(loadDailyCaps(), deal.sourceCaption, pathname);
 }
 
 function classifyWithBrandsFile(deal: Deal, brandBonus: number): ProductClass {
@@ -114,6 +158,10 @@ export interface CurationOptions {
   brandBonus?: number;
   /** Marca e tipo do produto (padrão: .local/marcas.txt). */
   classify?: (deal: Deal) => ProductClass;
+  /** Categoria com limite diário (padrão: .local/limites-diarios.txt). */
+  categorize?: (deal: Deal) => CategoryCap | null;
+  /** Onde gravar a contagem do dia por categoria (padrão: .local/limites-hoje.json); null = só memória. */
+  categoryStateFile?: string | null;
   now?: () => Date;
 }
 
@@ -129,6 +177,10 @@ export class CuratedSink implements DealSink {
   private readonly genericExtraMinDiscount: number;
   private readonly genericClothingMinDiscount: number;
   private readonly classify: (deal: Deal) => ProductClass;
+  private readonly categorize: (deal: Deal) => CategoryCap | null;
+  /** Quantas de cada categoria com limite saíram hoje. */
+  private categoryToday = new Map<string, number>();
+  private readonly categoryStateFile: string | null;
   private readonly now: () => Date;
   private candidates: Candidate[] = [];
   /** Extras já escolhidas, esperando a vez de sair. */
@@ -157,6 +209,8 @@ export class CuratedSink implements DealSink {
     this.genericClothingMinDiscount = options.genericClothingMinDiscount ?? DEFAULT_GENERIC_CLOTHING_MIN_DISCOUNT;
     const brandBonus = options.brandBonus ?? DEFAULT_BRAND_BONUS;
     this.classify = options.classify ?? ((deal) => classifyWithBrandsFile(deal, brandBonus));
+    this.categorize = options.categorize ?? categoryFromCapsFile;
+    this.categoryStateFile = options.categoryStateFile === undefined ? CATEGORY_STATE_FILE : options.categoryStateFile;
     this.now = options.now ?? (() => new Date());
   }
 
@@ -174,7 +228,11 @@ export class CuratedSink implements DealSink {
     const discount = parseDiscount(deal.sourceCaption);
     const product = this.classify(deal);
     const score = discount === null ? -1 : Math.round(discount * 100) + product.bonus;
-    const candidate: Candidate = { deal, discount, product, score };
+    const candidate: Candidate = { deal, discount, product, score, category: this.categorize(deal) };
+    if (this.categoryFull(candidate)) {
+      console.log(`[Curadoria] Oferta descartada: limite de ${candidate.category!.limit} de "${candidate.category!.name}" do dia atingido.`);
+      return;
+    }
     this.candidates.push(candidate);
     console.log(
       `[Curadoria] Oferta na janela (${this.candidates.length} candidata(s); ${describeCandidate(candidate)}).`,
@@ -215,6 +273,7 @@ export class CuratedSink implements DealSink {
     if (today !== this.day) {
       this.day = today;
       this.sentToday = 0;
+      this.categoryToday = loadCategoryCounts(this.categoryStateFile, today);
       this.limitLogged = false;
       this.targetLogged = false;
     }
@@ -228,9 +287,23 @@ export class CuratedSink implements DealSink {
     return `Hoje: ${this.sentToday} (meta ${this.dailyLimit}, teto ${this.maxPerDay}).`;
   }
 
-  private countPublished(): void {
+  /** Se a categoria da oferta já bateu o limite do dia, contando `pending` já escolhidas e ainda não publicadas. */
+  private categoryFull(candidate: Candidate, pending: Candidate[] = []): boolean {
+    const category = candidate.category;
+    if (!category) return false;
+    this.rollDay();
+    const queued = pending.filter((c) => c.category?.name === category.name).length;
+    return (this.categoryToday.get(category.name) ?? 0) + queued >= category.limit;
+  }
+
+  private countPublished(candidate: Candidate): void {
     this.rollDay();
     this.sentToday++;
+    if (candidate.category) {
+      const name = candidate.category.name;
+      this.categoryToday.set(name, (this.categoryToday.get(name) ?? 0) + 1);
+      saveCategoryCounts(this.categoryStateFile, this.day, this.categoryToday);
+    }
     if (this.pastTarget && !this.targetLogged) {
       this.targetLogged = true;
       console.log(
@@ -283,11 +356,11 @@ export class CuratedSink implements DealSink {
     const chosen: Candidate[] = [];
     if (!this.pastTarget && this.maxPerWindow > 1 && this.sentToday < this.maxPerDay) {
       const minSecond = Math.round(this.secondMinDiscount * 100);
-      const second = rest.find((c) => c.discount === null || c.score >= minSecond);
+      const second = rest.find((c) => (c.discount === null || c.score >= minSecond) && !this.categoryFull(c));
       if (second) chosen.push(second);
     }
     for (const candidate of rest) {
-      if (chosen.includes(candidate)) continue;
+      if (chosen.includes(candidate) || this.categoryFull(candidate, chosen)) continue;
       if (chosen.length >= this.maxPerWindow - 1 || this.sentToday + chosen.length >= this.maxPerDay) break;
       const discount = candidate.discount ?? -1;
       if (discount >= this.strongDiscount) {
@@ -326,8 +399,10 @@ export class CuratedSink implements DealSink {
 
     // Depois da meta, a melhor só sai se o desconto for alto.
     const minBest = this.pastTarget ? this.afterLimitMinDiscount : -Infinity;
-    const eligible = ranked.filter((c) => (c.discount ?? -1) >= minBest);
-    if (eligible.length === 0) {
+    const eligible = ranked.filter((c) => (c.discount ?? -1) >= minBest && !this.categoryFull(c));
+    if (eligible.length === 0 && ranked.every((c) => this.categoryFull(c))) {
+      console.log(`[Curadoria] As ${ranked.length} oferta(s) da janela são de categoria com limite do dia atingido; descartada(s).`);
+    } else if (eligible.length === 0) {
       console.log(
         `[Curadoria] Meta do dia atingida e nenhuma das ${ranked.length} oferta(s) tem desconto >= ` +
           `${percent(this.afterLimitMinDiscount)}; descartada(s). ${this.counter}`,
@@ -351,7 +426,7 @@ export class CuratedSink implements DealSink {
         continue;
       }
 
-      this.countPublished();
+      this.countPublished(candidate);
       chosenExtras = this.chooseExtras(eligible.slice(index + 1));
       const discarded = ranked.length - 1 - chosenExtras.length;
       console.log(
@@ -382,10 +457,15 @@ export class CuratedSink implements DealSink {
       this.scheduleExtra();
       return;
     }
+    if (this.categoryFull(extra)) {
+      console.log(`[Curadoria] Extra descartada: limite de ${extra.category!.limit} de "${extra.category!.name}" do dia atingido.`);
+      this.scheduleExtra();
+      return;
+    }
     this.busy = true;
     try {
       await this.inner.publish(extra.deal);
-      this.countPublished();
+      this.countPublished(extra);
       console.log(
         `[Curadoria] Publicada extra (${describeCandidate(extra)}); ` +
           `${this.extras.length} na fila. ${this.counter}`,

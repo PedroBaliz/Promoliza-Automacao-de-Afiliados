@@ -303,7 +303,7 @@ export class WhatsAppProvider {
     oldSocket.end(undefined).catch(() => undefined);
   }
 
-  /** Baixa a imagem de uma mensagem recebida; devolve undefined se não der (a oferta segue sem foto). */
+  /** Baixa a imagem de uma mensagem recebida; devolve undefined se não der (o pipeline tenta de novo depois). */
   async downloadImage(message: WAMessage): Promise<Buffer | undefined> {
     const socket = this.socket;
     if (!this.baileys || !socket) return undefined;

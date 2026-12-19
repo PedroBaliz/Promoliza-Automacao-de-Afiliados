@@ -3,7 +3,7 @@ import { TelegramPermanentError, TelegramTransientError } from '../providers/tel
 import type { WhatsAppProvider } from '../providers/whatsapp.provider';
 import { describeError } from '../utils/errors';
 import { sleep } from '../utils/timeout';
-import { DealSink, publishDeals } from './deal-pipeline';
+import { DealSink, LoadedImage, publishDeals } from './deal-pipeline';
 import { extractUrls } from './link.service';
 import { extractBareLinks, renderSourceCaption, tokenizeLinks } from './telegram-source.service';
 
@@ -157,28 +157,34 @@ export class WhatsAppSourceService {
     }
   }
 
-  private async loadImage(message: WAMessage): Promise<Buffer | undefined> {
+  private async loadImage(message: WAMessage): Promise<LoadedImage> {
     const source = pickImageSource(message.message);
     if (source === 'none') {
       // Só os nomes dos campos (sem conteúdo), para entender por que a mensagem veio sem foto.
       const c = unwrapContent(message.message) ?? {};
       const ext = c.extendedTextMessage ? ` extendedTextMessage=[${Object.keys(c.extendedTextMessage).join(',')}]` : '';
       console.log(`[WhatsAppSource] Sem foto ou prévia: campos=[${Object.keys(c).join(',')}]${ext}`);
-      return undefined;
+      return {};
     }
 
+    let downloadFailed = false;
     if (source === 'photo' || source === 'link-preview') {
       // Para a prévia, o Baileys baixa a versão em alta qualidade (thumbnailDirectPath).
       const image = await this.provider.downloadImage(message);
-      if (image && image.length <= MAX_IMAGE_BYTES) {
+      if (image && image.length > 0 && image.length <= MAX_IMAGE_BYTES) {
         if (source === 'link-preview') console.log('[WhatsAppSource] Foto tirada da prévia do link.');
-        return image;
+        return { image };
       }
+      downloadFailed = !image || image.length === 0;
     }
 
     const thumb = inlineThumbnail(message.message);
-    if (thumb) console.log('[WhatsAppSource] Foto tirada da miniatura da prévia do link (baixa resolução).');
-    return thumb;
+    if (thumb) {
+      console.log('[WhatsAppSource] Foto tirada da miniatura da prévia do link (baixa resolução).');
+      return { image: thumb };
+    }
+    // Sem miniatura de reserva: o pipeline tenta baixar de novo daqui a alguns minutos.
+    return downloadFailed ? { failed: true } : {};
   }
 
   private async handleMessage(message: WAMessage): Promise<void> {

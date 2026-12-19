@@ -74,6 +74,9 @@ Peças usadas:
   (`GENERIC_CLOTHING_MIN_DISCOUNT`); marca precisa de 35 pontos.
 - Foto da oferta: a foto original da mensagem. Nas mensagens do WhatsApp sem
   foto anexada, é usada a prévia do link (a foto do produto no Mercado Livre).
+  Se a mensagem tinha foto mas o download falhou, a oferta não sai só com o
+  texto: o bot espera 3 min, tenta baixar de novo e publica com a foto ou
+  descarta a oferta. Mensagem sem foto nenhuma continua saindo só com texto.
 - Um mesmo produto não é republicado no mesmo dia (horário de Brasília), venha
   de qualquer origem. No dia seguinte, pode sair de novo.
 - O WhatsApp nunca bloqueia nem atrasa o Telegram.
@@ -112,6 +115,10 @@ Peças usadas:
   uma queda durante o envio ao WhatsApp não gera repetição no Telegram.
 - O WhatsApp recebe a oferta por uma fila separada (até 50 pendentes). Uma
   falha nele só aparece no log.
+- Se a foto da mensagem não baixa, a oferta fica aguardando 3 min (sem travar
+  as mensagens seguintes) e é tentada de novo. Se falhar outra vez, é
+  descartada. Essa espera fica só em memória: se o processo reiniciar nesse
+  intervalo, a oferta se perde.
 
 A leitura do Telegram usa uma **conta de usuário**, porque um bot não consegue
 ler canais e grupos de terceiros. A publicação é feita pelo **bot**.
@@ -315,6 +322,9 @@ pelo mesmo pipeline do Telegram e são publicadas nos mesmos destinos.
   2. a prévia do link em alta qualidade, que é a foto do produto no Mercado
      Livre;
   3. a miniatura da prévia, em baixa resolução.
+
+  Se nenhuma delas vier porque o download falhou, vale a nova tentativa após
+  3 min (a miniatura, quando existe, evita a espera).
 - Os asteriscos do negrito do WhatsApp (`*R$49*`) são removidos, porque
   apareceriam literalmente no Telegram.
 - **Mensagens ignoradas:**
@@ -523,6 +533,9 @@ permanente.
     vai para o fim e só o texto da origem é cortado (com `…`). O link nunca é
     cortado.
 - **Foto recusada:** se o Telegram recusar a foto, a oferta sai só com o texto.
+- **Foto que não baixou da origem:** a oferta espera 3 min e tenta de novo; se
+  falhar outra vez, não é publicada (nem só com o texto). A mensagem que nunca
+  teve foto sai só com o texto.
 - **No WhatsApp:** a oferta vai com o texto de até 4096 caracteres, com ou sem
   foto.
 
@@ -549,6 +562,11 @@ permanente.
 - **Erro na própria mensagem:** até 10 tentativas, depois ela é descartada.
   Uma mensagem que o Telegram rejeita pelo conteúdo é descartada na hora, com
   registro no log.
+- **Foto não baixou:** o log mostra `mídia=falhou no download` e `Foto não
+  baixou; N oferta(s) aguardando nova tentativa em 3 min`. Depois aparece
+  `Foto baixada na nova tentativa` (a oferta segue) ou `Oferta descartada: a
+  foto não baixou nem na nova tentativa`. `mídia=não encontrada` quer dizer que
+  a mensagem não tinha foto.
 - **Encurtador (is.gd, só com `SHORTEN_LINKS=true`) indisponível:** publica o
   link afiliado completo.
 

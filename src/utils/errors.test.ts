@@ -22,6 +22,13 @@ describe('redactSecrets', () => {
     assert.ok(result.includes('bot***'));
   });
 
+  test('corta o caminho assinado de URL de mídia do WhatsApp', () => {
+    const result = redactSecrets(
+      'Failed to fetch stream from https://mmg.whatsapp.net/v/t62.36144-24/8261_n.enc?ccb=11-4&oh=01_Q5Aa&oe=6789 (x)',
+    );
+    assert.equal(result, 'Failed to fetch stream from https://mmg.whatsapp.net/*** (x)');
+  });
+
   test('mascara vários tokens', () => {
     const result = redactSecrets(`${API_URL} e ${API_URL}`);
     assert.ok(!result.includes('AAFakeToken'));

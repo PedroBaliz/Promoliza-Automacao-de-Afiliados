@@ -7,7 +7,7 @@ import { describeError } from '../utils/errors';
 import { withTimeout } from '../utils/timeout';
 import { LINK_SLOT } from '../utils/caption';
 import { extractUrls } from './link.service';
-import { DealSink, publishDeals } from './deal-pipeline';
+import { DealSink, LoadedImage, publishDeals } from './deal-pipeline';
 
 export type { Deal, DealSink } from './deal-pipeline';
 
@@ -484,17 +484,17 @@ export class TelegramSourceService {
     );
   }
 
-  private async downloadImage(message: any): Promise<Buffer | undefined> {
+  private async downloadImage(message: any): Promise<LoadedImage> {
     const isPhoto = Boolean(message.photo) || message.media?.className === 'MessageMediaPhoto';
     const document = message.document;
     const isImageDocument = /^image\/(jpeg|png|webp)$/i.test(document?.mimeType || '');
-    if (!isPhoto && !isImageDocument) return undefined;
+    if (!isPhoto && !isImageDocument) return {};
 
     if (!isPhoto) {
       const size = Number(document.size?.toString?.() ?? document.size);
       if (!Number.isFinite(size) || size > MAX_IMAGE_BYTES) {
         console.warn(`[TelegramSource] Imagem ignorada: tamanho ${size} bytes acima do limite.`);
-        return undefined;
+        return {};
       }
     }
 
@@ -504,13 +504,14 @@ export class TelegramSourceService {
         TELEGRAM_CALL_TIMEOUT_MS,
         '[TelegramSource] download de mídia',
       );
-      if (!Buffer.isBuffer(media) || media.length > MAX_IMAGE_BYTES) return undefined;
-      return media;
+      if (Buffer.isBuffer(media) && media.length > MAX_IMAGE_BYTES) return {};
+      // Veio vazio sem erro: trata como falha de download, para tentar de novo.
+      return Buffer.isBuffer(media) && media.length > 0 ? { image: media } : { failed: true };
     } catch (error) {
       if (error instanceof errors.FloodWaitError) throw error;
-      // A oferta segue sem imagem em vez de travar a mensagem.
+      // Não trava a mensagem: o pipeline tenta baixar de novo daqui a alguns minutos.
       console.warn(`[TelegramSource] Não foi possível baixar a imagem: ${describeError(error)}`);
-      return undefined;
+      return { failed: true };
     }
   }
 }

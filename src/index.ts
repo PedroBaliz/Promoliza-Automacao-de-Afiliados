@@ -29,6 +29,7 @@ import {
 import { parseAffiliateTag } from './utils/affiliate';
 import { DEFAULT_BRAND_BONUS } from './utils/brands';
 import { buildCaption, TELEGRAM_TEXT_LIMIT } from './utils/caption';
+import { startDailyInvite } from './utils/daily-invite';
 import { describeError } from './utils/errors';
 
 const app = express();
@@ -104,14 +105,14 @@ let whatsappPending = 0;
 
 function enqueueWhatsApp(text: string, image?: Buffer): void {
   if (whatsappPending >= MAX_WHATSAPP_QUEUE) {
-    console.warn('[WhatsApp] Fila cheia (WhatsApp lento ou fora do ar); oferta não enviada ao WhatsApp.');
+    console.warn('[WhatsApp] Fila cheia (WhatsApp lento ou fora do ar); mensagem não enviada ao WhatsApp.');
     return;
   }
   whatsappPending++;
   whatsappQueue = whatsappQueue
     .then(() => whatsappProvider.sendMessage(text, image))
     .catch((error: unknown) => {
-      console.error(`❌ [WhatsApp] Falha ao enviar oferta: ${describeError(error)}`);
+      console.error(`❌ [WhatsApp] Falha ao enviar mensagem: ${describeError(error)}`);
     })
     .finally(() => {
       whatsappPending--;
@@ -156,7 +157,9 @@ async function start(): Promise<void> {
       console.error(`❌ [WhatsApp] Falha ao iniciar; seguindo só com o Telegram: ${describeError(error)}`);
     });
   }
-  if (!whatsappProvider.publishEnabled) {
+  if (whatsappProvider.publishEnabled) {
+    startDailyInvite(enqueueWhatsApp, () => whatsappProvider.isConnected && whatsappPending < MAX_WHATSAPP_QUEUE);
+  } else {
     console.log('[WhatsApp] WHATSAPP_GROUP_JID não configurado; publicação no WhatsApp desabilitada.');
   }
 

@@ -76,6 +76,10 @@ export class WhatsAppProvider {
     return Boolean(this.groupJid);
   }
 
+  get isConnected(): boolean {
+    return this.connected;
+  }
+
   /**
    * Chamado quando a reconexão trava em 405 seguidos: quem registra deve encerrar
    * o processo para o supervisor subir um novo (ver utils/restart-guard).

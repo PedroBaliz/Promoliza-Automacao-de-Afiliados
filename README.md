@@ -88,6 +88,12 @@ Peças usadas:
   Se a mensagem tinha foto mas o download falhou, a oferta não sai só com o
   texto: o bot espera 3 min, tenta baixar de novo e publica com a foto ou
   descarta a oferta. Mensagem sem foto nenhuma continua saindo só com texto.
+- Convite diário (só no WhatsApp): uma mensagem por dia pedindo para indicar o
+  grupo, em rodízio, num minuto que varia entre 19h e 20h30 (Brasília). As
+  mensagens ficam em `.local/convite-diario.txt`, separadas por uma linha `---`,
+  com `link: https://chat.whatsapp.com/...` no topo e `{link}` onde ele entra.
+  Sem o arquivo ou sem o link, fica desligado. Se o bot estiver fora do ar na
+  hora, o convite sai quando ele voltar, até as 22h.
 - Um mesmo produto não é republicado no mesmo dia (horário de Brasília), venha
   de qualquer origem. No dia seguinte, pode sair de novo.
 - O WhatsApp nunca bloqueia nem atrasa o Telegram.
@@ -158,6 +164,7 @@ src/
 │   ├── blocklist.ts                # Palavras bloqueadas (.local/palavras-bloqueadas.txt)
 │   ├── brands.ts                   # Marcas com prioridade (.local/marcas.txt)
 │   ├── daily-caps.ts               # Limites diários por categoria (.local/limites-diarios.txt)
+│   ├── daily-invite.ts             # Convite diário no WhatsApp (.local/convite-diario.txt)
 │   ├── caption.ts                  # Montagem e corte da legenda
 │   ├── errors.ts                   # Mensagens de erro sem segredos
 │   └── timeout.ts                  # Tempo limite para chamadas externas
@@ -174,6 +181,8 @@ src/
   - `.local/palavras-bloqueadas.txt` e `.local/marcas.txt`: listas editáveis;
   - `.local/limites-diarios.txt`: limites diários por categoria (editável);
   - `.local/limites-hoje.json`: contagem do dia por categoria;
+  - `.local/convite-diario.txt`: mensagens e link do convite diário (editável);
+  - `.local/convite-diario-ultimo.txt`: data do último convite enviado;
   - `.local/whatsapp-session/`: sessão do WhatsApp;
   - `.local/logs/`: log do bot quando roda pelos scripts do Windows.
 

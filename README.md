@@ -88,10 +88,12 @@ Peças usadas:
   Se a mensagem tinha foto mas o download falhou, a oferta não sai só com o
   texto: o bot espera 3 min, tenta baixar de novo e publica com a foto ou
   descarta a oferta. Mensagem sem foto nenhuma continua saindo só com texto.
-- Convite diário (só no WhatsApp): uma mensagem por dia pedindo para indicar o
+- Convite diário (só no WhatsApp): um convite por dia pedindo para indicar o
   grupo, em rodízio, num minuto que varia entre 19h e 20h30 (Brasília). As
   mensagens ficam em `.local/convite-diario.txt`, separadas por uma linha `---`,
   com `link: https://chat.whatsapp.com/...` no topo e `{link}` onde ele entra.
+  O texto depois de uma linha `===`, no fim do arquivo, sai logo em seguida como
+  segunda mensagem, a mesma todo dia, pronta para o membro encaminhar.
   Sem o arquivo ou sem o link, fica desligado. Se o bot estiver fora do ar na
   hora, o convite sai quando ele voltar, até as 22h.
 - Um mesmo produto não é republicado no mesmo dia (horário de Brasília), venha

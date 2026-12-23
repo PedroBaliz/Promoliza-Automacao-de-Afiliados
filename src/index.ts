@@ -158,7 +158,7 @@ async function start(): Promise<void> {
     });
   }
   if (whatsappProvider.publishEnabled) {
-    startDailyInvite(enqueueWhatsApp, () => whatsappProvider.isConnected && whatsappPending < MAX_WHATSAPP_QUEUE);
+    startDailyInvite(enqueueWhatsApp, () => whatsappProvider.isConnected && whatsappPending + 2 <= MAX_WHATSAPP_QUEUE);
   } else {
     console.log('[WhatsApp] WHATSAPP_GROUP_JID não configurado; publicação no WhatsApp desabilitada.');
   }

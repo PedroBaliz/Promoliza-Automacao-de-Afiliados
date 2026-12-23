@@ -20,11 +20,18 @@ const DATE = '2026-12-22';
 const at = (minute: number, date = DATE) => new Date(Date.parse(`${date}T03:00:00Z`) + minute * 60_000);
 
 test('separa as mensagens e troca {link}', () => {
-  assert.deepEqual(parseInvites(CONTENT), ['Oi\nhttps://example.com/g', 'Tchau https://example.com/g']);
+  assert.deepEqual(parseInvites(CONTENT), [['Oi\nhttps://example.com/g'], ['Tchau https://example.com/g']]);
 });
 
 test('hashtag no início da linha faz parte da mensagem', () => {
-  assert.deepEqual(parseInvites('# topo\nlink: https://example.com/g\nOi\n#promo'), ['Oi\n#promo']);
+  assert.deepEqual(parseInvites('# topo\nlink: https://example.com/g\nOi\n#promo'), [['Oi\n#promo']]);
+});
+
+test('o texto depois de === sai como segunda mensagem em todos os dias', () => {
+  assert.deepEqual(parseInvites('link: https://example.com/g\nA\n---\nB\n===\nEntra: {link}\n'), [
+    ['A', 'Entra: https://example.com/g'],
+    ['B', 'Entra: https://example.com/g'],
+  ]);
 });
 
 test('sem link válido fica desligado', () => {
@@ -68,6 +75,11 @@ test('envia uma vez por dia, só na hora e com o WhatsApp conectado', () => {
     assert.equal(run(at(due + 6)), false, 'não repete no mesmo dia');
     assert.equal(run(at(CUTOFF_MINUTE - 1, '2026-12-23')), true, 'dia seguinte');
     assert.equal(new Set(sent).size, 2);
+    fs.writeFileSync(file, `${CONTENT}===\nEncaminhe {link}`);
+    sent.length = 0;
+    assert.equal(run(at(CUTOFF_MINUTE - 1, '2026-12-24')), true);
+    assert.equal(sent.length, 2, 'mensagem do dia e a de encaminhar');
+    assert.equal(sent[1], 'Encaminhe https://example.com/g');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

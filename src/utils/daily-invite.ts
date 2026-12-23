@@ -4,11 +4,12 @@ import path from 'path';
 import { describeError } from './errors';
 
 /**
- * Convite diário: uma mensagem por dia no grupo do WhatsApp pedindo para indicar o grupo.
+ * Convite diário: um convite por dia no grupo do WhatsApp pedindo para indicar o grupo.
  *
  * As mensagens ficam em .local/convite-diario.txt, separadas por uma linha "---", com a linha
- * "link: https://..." no topo; {link} é trocado por ele. Sem o arquivo ou sem o link, o recurso
- * fica desligado. O arquivo é relido a cada envio.
+ * "link: https://..." no topo; {link} é trocado por ele. O texto depois de uma
+ * linha "===" sai em seguida como segunda mensagem, para o membro encaminhar. Sem o arquivo ou
+ * sem o link, o recurso fica desligado. O arquivo é relido a cada envio.
  *
  * O horário muda a cada dia dentro da janela (19h–20h30 de Brasília), mas é sempre o mesmo para
  * a mesma data, então um reinício não sorteia de novo. Se o PC ou o WhatsApp estiver fora do ar
@@ -46,24 +47,28 @@ export function inviteMinute(date: string): number {
   return WINDOW_START_MINUTE + (createHash('sha256').update(date).digest().readUInt32BE(0) % WINDOW_LENGTH_MINUTES);
 }
 
-/** Mensagens prontas para envio; vazio se faltar o link. */
-export function parseInvites(content: string): string[] {
+/**
+ * Convites prontos para envio; vazio se faltar o link. Cada um é a mensagem do dia seguida, se
+ * houver, do texto depois da linha "===": uma mensagem à parte, feita para ser encaminhada.
+ */
+export function parseInvites(content: string): string[][] {
   const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/);
   const linkIndex = lines.findIndex((line) => /^link:/i.test(line));
   if (linkIndex < 0) return [];
   const link = lines[linkIndex].slice('link:'.length).trim();
   if (!/^https:\/\/\S+$/.test(link)) return [];
   // O que vem antes do link é cabeçalho (comentários); depois dele, "#" é texto (ex.: hashtag).
-  return lines
-    .slice(linkIndex + 1)
-    .join('\n')
+  const body = lines.slice(linkIndex + 1).join('\n').replaceAll('{link}', link);
+  const [messages, forward = ''] = body.split(/^===\s*$/m);
+  return messages
     .split(/^---\s*$/m)
-    .map((message) => message.trim().replaceAll('{link}', link))
-    .filter(Boolean);
+    .map((message) => message.trim())
+    .filter(Boolean)
+    .map((message) => [message, forward.trim()].filter(Boolean));
 }
 
 /** Rodízio: a mensagem seguinte a cada dia, em ordem. */
-export function pickInvite(messages: string[], date: string): string | undefined {
+export function pickInvite<T>(messages: T[], date: string): T | undefined {
   return messages[Math.floor(Date.parse(`${date}T00:00:00Z`) / 86_400_000) % messages.length];
 }
 
@@ -85,8 +90,8 @@ export function sendDueInvite(
   if (minute < inviteMinute(date) || minute >= CUTOFF_MINUTE || !isReady()) return false;
   if (readIfExists(stateFile).trim() === date) return false;
   const content = readIfExists(file);
-  const message = pickInvite(parseInvites(content), date);
-  if (!message) {
+  const parts = pickInvite(parseInvites(content), date);
+  if (!parts) {
     if (content && warnedDate !== date) {
       warnedDate = date;
       console.warn('[Convite] Sem convite hoje: convite-diario.txt está sem "link: https://..." ou sem mensagens.');
@@ -95,7 +100,7 @@ export function sendDueInvite(
   }
   // Grava antes de enviar: na dúvida, melhor perder um convite do que repetir no grupo.
   fs.writeFileSync(stateFile, date, 'utf8');
-  send(message);
+  parts.forEach((part) => send(part));
   return true;
 }
 
